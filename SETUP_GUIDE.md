@@ -83,7 +83,7 @@ ENABLE_DEMO_DATA=false
 Run this once inside `backend/` (with `venv` activated):
 
 ```bash
-python -m scripts.telegram_login
+python3 -m scripts.telegram_login
 ```
 
 Enter the OTP sent to your Telegram app (and 2FA password if enabled). When you see:

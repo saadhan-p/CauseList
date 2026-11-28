@@ -1,19 +1,20 @@
 import { useEffect, useState } from "react";
 import {
   Button,
-  Card,
-  Col,
   DatePicker,
   Input,
-  Row,
   Select,
-  Space,
   Table,
-  Tag,
   message,
 } from "antd";
 import dayjs from "dayjs";
-import { Download, FileSpreadsheet, Search } from "lucide-react";
+import {
+  Download,
+  FileSpreadsheet,
+  Search,
+  X,
+  ChevronRight,
+} from "lucide-react";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { exportFile, getDistricts, searchCauseList } from "../services/api";
@@ -59,10 +60,18 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
       });
       setRecords(data);
     } catch {
-      message.error("Failed to search cause list");
+      message.error("Failed to search cause list records");
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleReset() {
+    setLawyerName("");
+    setCourtHall("");
+    setDistrict(undefined);
+    setCourtName("");
+    setQuery("");
   }
 
   async function handleExport(format: "pdf" | "excel") {
@@ -76,6 +85,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         court_name: courtName || undefined,
         query: query || undefined,
       });
+      message.success(`Generated ${format.toUpperCase()} export`);
     } catch {
       message.error(`Failed to export ${format.toUpperCase()}`);
     } finally {
@@ -83,45 +93,95 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
     }
   }
 
+  const hasFilters = Boolean(
+    lawyerName || courtHall || district || courtName || query
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* Title & Actions Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 m-0">
+            Cause List Case Roster
+          </h1>
+          <p className="text-xs text-slate-500 mt-1 mb-0">
+            Search, filter, and review indexed court cases across Karnataka judicial halls.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            icon={<Download size={14} />}
+            loading={exporting === "pdf"}
+            onClick={() => handleExport("pdf")}
+            disabled={records.length === 0}
+            className="text-xs font-medium"
+          >
+            Export PDF
+          </Button>
+          <Button
+            icon={<FileSpreadsheet size={14} />}
+            loading={exporting === "excel"}
+            onClick={() => handleExport("excel")}
+            disabled={records.length === 0}
+            className="text-xs font-medium"
+          >
+            Export Excel
+          </Button>
+        </div>
+      </div>
+
       <ChannelStatusBanner data={latestFetch} />
 
-      <Card>
-        <Row gutter={[12, 12]} align="bottom">
-          <Col xs={24} sm={12} md={4}>
-            <div className="text-xs font-medium text-slate-500 mb-1">Hearing Date</div>
+      {/* Modern Filter Card */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Hearing Date
+            </label>
             <DatePicker
-              className="w-full"
+              className="w-full text-xs"
               value={dayjs(selectedDate)}
               onChange={(d) => d && onDateChange(d.format("YYYY-MM-DD"))}
               allowClear={false}
             />
-          </Col>
-          <Col xs={24} sm={12} md={5}>
-            <div className="text-xs font-medium text-slate-500 mb-1">Lawyer / Advocate</div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Lawyer / Advocate
+            </label>
             <Input
               placeholder="e.g. Manjunath"
               value={lawyerName}
               onChange={(e) => setLawyerName(e.target.value)}
               onPressEnter={runSearch}
               allowClear
+              className="text-xs"
             />
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <div className="text-xs font-medium text-slate-500 mb-1">Court Hall</div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Court Hall
+            </label>
             <Input
-              placeholder="e.g. SCCH12 or SCCH-12"
+              placeholder="e.g. SCCH12"
               value={courtHall}
               onChange={(e) => setCourtHall(e.target.value)}
               onPressEnter={runSearch}
               allowClear
+              className="text-xs"
             />
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <div className="text-xs font-medium text-slate-500 mb-1">District</div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              District
+            </label>
             <Select
-              className="w-full"
+              className="w-full text-xs"
               placeholder="All Districts"
               value={district}
               onChange={(v) => setDistrict(v)}
@@ -129,64 +189,79 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               showSearch
               options={districts.map((d) => ({ label: d, value: d }))}
             />
-          </Col>
-          <Col xs={24} sm={12} md={4}>
-            <div className="text-xs font-medium text-slate-500 mb-1">Court Name</div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Court Name
+            </label>
             <Input
               placeholder="e.g. Small Causes"
               value={courtName}
               onChange={(e) => setCourtName(e.target.value)}
               onPressEnter={runSearch}
               allowClear
+              className="text-xs"
             />
-          </Col>
-          <Col xs={24} sm={12} md={3}>
-            <Button type="primary" className="w-full" icon={<Search size={16} />} onClick={runSearch}>
+          </div>
+
+          <div className="flex items-end gap-2">
+            <Button
+              type="primary"
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white text-xs h-[32px]"
+              icon={<Search size={14} />}
+              onClick={runSearch}
+            >
               Filter
             </Button>
-          </Col>
-        </Row>
+            {hasFilters && (
+              <Button
+                className="h-[32px] px-2.5 text-slate-500 hover:text-slate-800"
+                onClick={handleReset}
+                title="Clear filters"
+              >
+                <X size={14} />
+              </Button>
+            )}
+          </div>
+        </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        {/* Global Keyword Search */}
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
           <Input
-            className="max-w-md"
-            placeholder="Search by case number, petitioner, respondent, or judge..."
+            prefix={<Search size={14} className="text-slate-400 mr-1" />}
+            placeholder="Search by case number, petitioner, respondent, or judge name..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onPressEnter={runSearch}
             allowClear
+            className="max-w-md text-xs"
           />
-          <Space>
-            <Button
-              icon={<Download size={16} />}
-              loading={exporting === "pdf"}
-              onClick={() => handleExport("pdf")}
-              disabled={records.length === 0}
-            >
-              Export PDF
-            </Button>
-            <Button
-              icon={<FileSpreadsheet size={16} />}
-              loading={exporting === "excel"}
-              onClick={() => handleExport("excel")}
-              disabled={records.length === 0}
-            >
-              Export Excel
-            </Button>
-          </Space>
-        </div>
-      </Card>
 
-      <Card title={`Cause List Cases (${records.length})`}>
+          <span className="text-xs text-slate-400">
+            Showing <strong className="text-slate-700">{records.length}</strong> matching cases
+          </span>
+        </div>
+      </div>
+
+      {/* Cases Table */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
         <Table
           rowKey={(r) => `${r.case_number}_${r.court_hall}_${r.source_message_id}`}
           loading={loading}
           dataSource={records}
-          pagination={{ pageSize: 15 }}
-          scroll={{ x: 900 }}
+          pagination={{
+            pageSize: 15,
+            showTotal: (total, range) => (
+              <span className="text-xs text-slate-400">
+                {range[0]}-{range[1]} of {total} cases
+              </span>
+            ),
+          }}
+          scroll={{ x: 920 }}
           onRow={(record) => ({
             onClick: () => setSelectedCase(record),
-            className: "cursor-pointer",
+            className: "cursor-pointer group hover:bg-slate-50 transition-colors",
           })}
           columns={[
             {
@@ -194,69 +269,97 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               dataIndex: "case_number",
               sorter: (a, b) => (a.case_number || "").localeCompare(b.case_number || ""),
               render: (v, rec) => (
-                <Space>
-                  <span className="font-medium text-blue-700">{v || "Unnumbered"}</span>
-                  {rec.needs_verification && <Tag color="orange">Verify</Tag>}
-                </Space>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
+                    {v || "Unnumbered"}
+                  </span>
+                  {rec.needs_verification && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                      Verify
+                    </span>
+                  )}
+                </div>
               ),
             },
             {
               title: "Court Hall",
               dataIndex: "court_hall",
               sorter: (a, b) => (a.court_hall || "").localeCompare(b.court_hall || ""),
-              render: (v) => (v ? <Tag color="geekblue">{v}</Tag> : "-"),
+              render: (v) =>
+                v ? (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
+                    {v}
+                  </span>
+                ) : (
+                  <span className="text-slate-400">-</span>
+                ),
             },
             {
               title: "District",
               dataIndex: "district",
               sorter: (a, b) => (a.district || "").localeCompare(b.district || ""),
-              render: (v) => v || "-",
+              render: (v) => <span className="text-slate-700">{v || "-"}</span>,
             },
             {
               title: "Court",
               dataIndex: "court_name",
               sorter: (a, b) => (a.court_name || "").localeCompare(b.court_name || ""),
-              render: (v) => v || "-",
+              render: (v) => <span className="text-slate-700 text-xs">{v || "-"}</span>,
             },
             {
               title: "Parties",
               render: (_, rec) =>
-                rec.petitioner || rec.respondent
-                  ? `${rec.petitioner || "?"} vs ${rec.respondent || "?"}`
-                  : "-",
+                rec.petitioner || rec.respondent ? (
+                  <div className="text-xs text-slate-800 leading-snug">
+                    <span className="font-medium">{rec.petitioner || "?"}</span>
+                    <span className="text-slate-400 mx-1">vs</span>
+                    <span>{rec.respondent || "?"}</span>
+                  </div>
+                ) : (
+                  <span className="text-slate-400">-</span>
+                ),
             },
             {
               title: "Advocate",
               dataIndex: "lawyer_name",
               sorter: (a, b) => (a.lawyer_name || "").localeCompare(b.lawyer_name || ""),
-              render: (v) => v || "-",
+              render: (v) => <span className="font-medium text-slate-800">{v || "-"}</span>,
             },
             {
               title: "Stage",
               dataIndex: "case_stage",
               sorter: (a, b) => (a.case_stage || "").localeCompare(b.case_stage || ""),
-              render: (v) => (v ? <Tag color="blue">{v}</Tag> : "-"),
+              render: (v) =>
+                v ? (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                    {v}
+                  </span>
+                ) : (
+                  <span className="text-slate-400">-</span>
+                ),
             },
             {
               title: "Source",
+              align: "right",
               render: (_, rec) => (
-                <span className="text-xs text-slate-500">
-                  {rec.telegram_channel}
-                  {rec.source_references.length > 1 && (
-                    <Tag className="ml-1" color="purple">
-                      +{rec.source_references.length - 1} repost
-                    </Tag>
+                <div className="flex items-center justify-end gap-1.5 text-xs text-slate-500">
+                  <span className="truncate max-w-[120px] text-[11px] text-slate-600">
+                    {rec.telegram_channel}
+                  </span>
+                  {rec.source_references && rec.source_references.length > 1 && (
+                    <span className="text-[10px] px-1 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                      +{rec.source_references.length - 1}
+                    </span>
                   )}
-                </span>
+                  <ChevronRight size={13} className="text-slate-300 group-hover:text-slate-600 transition-colors" />
+                </div>
               ),
             },
           ]}
         />
-      </Card>
+      </div>
 
       <CaseDetailModal record={selectedCase} onClose={() => setSelectedCase(null)} />
     </div>
   );
 }
-
-

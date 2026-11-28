@@ -1,7 +1,112 @@
 @import "tailwindcss";
 
-body {
-  margin: 0;
-  background-color: #f8fafc;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+@layer base {
+  * {
+    border-color: #e2e8f0;
+  }
+
+  body {
+    margin: 0;
+    background-color: #f6f8fa;
+    color: #1e293b;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Custom Ant Design fine-tuning for ultra-clean modern look */
+.ant-card {
+  border-radius: 14px !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03) !important;
+  background-color: #ffffff !important;
+}
+
+.ant-card .ant-card-head {
+  border-bottom: 1px solid #f1f5f9 !important;
+  padding: 14px 20px !important;
+  min-height: auto !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: #0f172a !important;
+}
+
+.ant-card .ant-card-body {
+  padding: 20px !important;
+}
+
+.ant-table-wrapper .ant-table {
+  border-radius: 10px !important;
+  font-size: 13px !important;
+}
+
+.ant-table-wrapper .ant-table-thead>tr>th {
+  background: #f8fafc !important;
+  color: #64748b !important;
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.03em !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  padding: 10px 14px !important;
+}
+
+.ant-table-wrapper .ant-table-tbody>tr>td {
+  border-bottom: 1px solid #f1f5f9 !important;
+  padding: 12px 14px !important;
+  color: #334155 !important;
+}
+
+.ant-table-wrapper .ant-table-tbody>tr:hover>td {
+  background-color: #f8fafc !important;
+}
+
+.ant-btn {
+  border-radius: 8px !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+  box-shadow: none !important;
+}
+
+.ant-btn-primary {
+  background-color: #0f172a !important;
+}
+
+.ant-btn-primary:hover {
+  background-color: #1e293b !important;
+}
+
+.ant-input,
+.ant-picker,
+.ant-select-selector {
+  border-radius: 8px !important;
+  border-color: #e2e8f0 !important;
+  font-size: 13px !important;
+}
+
+.ant-tag {
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  border: none !important;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
