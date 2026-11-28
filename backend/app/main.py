@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
+from app.routes.admin import router as admin_router
 from app.routes.causelist import router as causelist_router
 from app.routes.channels import router as channels_router
 from app.routes.reports import router as reports_router
@@ -22,6 +23,7 @@ app.add_middleware(
 app.include_router(channels_router)
 app.include_router(causelist_router)
 app.include_router(reports_router)
+app.include_router(admin_router)
 
 
 @app.get("/health")

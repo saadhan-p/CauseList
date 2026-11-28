@@ -1,0 +1,338 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AutoComplete, Button, DatePicker, Modal, message } from "antd";
+import dayjs from "dayjs";
+import {
+  Clipboard,
+  ClipboardCheck,
+  ListFilter,
+  Printer,
+  Search,
+  User,
+} from "lucide-react";
+import { searchCauseList } from "../services/api";
+import type { CauseListRecord } from "../types/causelist";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  initialLawyerName?: string;
+  initialDate: string;
+  availableLawyers?: string[];
+}
+
+interface GroupedCourtHall {
+  courtHall: string;
+  stages: {
+    stage: string;
+    cases: string[];
+  }[];
+  totalCases: number;
+}
+
+export function LawyerCauseListModal({
+  open,
+  onClose,
+  initialLawyerName = "",
+  initialDate,
+  availableLawyers = [],
+}: Props) {
+  const [lawyerName, setLawyerName] = useState(initialLawyerName);
+  const [hearingDate, setHearingDate] = useState(initialDate);
+  const [loading, setLoading] = useState(false);
+  const [matchedRecords, setMatchedRecords] = useState<CauseListRecord[]>([]);
+  const [searchedLawyer, setSearchedLawyer] = useState("");
+  const [copied, setCopied] = useState(false);
+  const printRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      const nameToUse = initialLawyerName || lawyerName;
+      setHearingDate(initialDate);
+      if (nameToUse) {
+        setLawyerName(nameToUse);
+        void handleGenerate(nameToUse, initialDate);
+      }
+    }
+  }, [open, initialLawyerName, initialDate]);
+
+  async function handleGenerate(name: string, date: string) {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      message.warning("Please enter or select a lawyer name.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const records = await searchCauseList({
+        hearing_date: date,
+        lawyer_name: trimmed,
+      });
+      setMatchedRecords(records);
+      setSearchedLawyer(trimmed);
+      if (records.length === 0) {
+        message.info(`No cause list records found for "${trimmed}" on ${date}.`);
+      }
+    } catch {
+      message.error("Failed to load records for the lawyer.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Group records by Court Hall, then by Case Stage
+  const groupedData: GroupedCourtHall[] = useMemo(() => {
+    const map = new Map<string, Map<string, string[]>>();
+
+    for (const rec of matchedRecords) {
+      const hall = rec.court_hall?.trim() || "General Court Hall";
+      const stage = rec.case_stage?.trim() || "General Hearing";
+      const caseNumber = rec.case_number?.trim() || "Unnumbered";
+
+      if (!map.has(hall)) {
+        map.set(hall, new Map());
+      }
+      const stageMap = map.get(hall)!;
+      if (!stageMap.has(stage)) {
+        stageMap.set(stage, []);
+      }
+      stageMap.get(stage)!.push(caseNumber);
+    }
+
+    const result: GroupedCourtHall[] = [];
+    for (const [courtHall, stageMap] of map.entries()) {
+      const stages: { stage: string; cases: string[] }[] = [];
+      let total = 0;
+      for (const [stage, cases] of stageMap.entries()) {
+        stages.push({ stage, cases });
+        total += cases.length;
+      }
+      result.push({ courtHall, stages, totalCases: total });
+    }
+
+    return result;
+  }, [matchedRecords]);
+
+  // Generate plain text formatted exactly like the requested sheet
+  function getFormattedText(): string {
+    const displayName = searchedLawyer || lawyerName || "Lawyer Name";
+    let text = `${displayName}\n`;
+    text += `Hearing Date: ${hearingDate}\n\n`;
+
+    for (const hallGroup of groupedData) {
+      text += `Court Hall Name (Ex: ${hallGroup.courtHall})\n\n`;
+      for (const stageGroup of hallGroup.stages) {
+        text += `Case stage (ex ${stageGroup.stage.toLowerCase()}):\n`;
+        text += `${stageGroup.cases.join(", ")}\n\n`;
+      }
+      text += `\n`;
+    }
+
+    return text.trim();
+  }
+
+  function handleCopyText() {
+    const text = getFormattedText();
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      message.success("Cause list copied to clipboard!");
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }
+
+  function handlePrint() {
+    window.print();
+  }
+
+  const lawyerOptions = useMemo(() => {
+    return availableLawyers.map((name) => ({ value: name, label: name }));
+  }, [availableLawyers]);
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      width={760}
+      centered
+      className="lawyer-cause-list-modal"
+      title={
+        <div className="flex items-center gap-2 pb-1 border-b border-slate-100">
+          <ListFilter size={18} className="text-slate-800" />
+          <span className="font-bold text-base text-slate-900">Make Lawyer Cause List</span>
+        </div>
+      }
+    >
+      <div className="space-y-5 pt-3">
+        {/* Search & Configuration Bar */}
+        <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3 print:hidden">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-6">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                Lawyer / Advocate Name
+              </label>
+              <AutoComplete
+                className="w-full text-xs"
+                placeholder="e.g. Chandrashekar S N, Sugandharaj A B..."
+                value={lawyerName}
+                onChange={setLawyerName}
+                onSelect={(val) => {
+                  setLawyerName(val);
+                  void handleGenerate(val, hearingDate);
+                }}
+                options={lawyerOptions}
+                filterOption={(input, option) =>
+                  (option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+                }
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                Hearing Date
+              </label>
+              <DatePicker
+                className="w-full text-xs"
+                value={dayjs(hearingDate)}
+                onChange={(d) => d && setHearingDate(d.format("YYYY-MM-DD"))}
+                allowClear={false}
+              />
+            </div>
+
+            <div className="sm:col-span-3 flex items-center gap-2">
+              <Button
+                type="primary"
+                icon={<Search size={14} />}
+                loading={loading}
+                onClick={() => handleGenerate(lawyerName, hearingDate)}
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-[32px]"
+              >
+                Generate
+              </Button>
+            </div>
+          </div>
+
+          {/* Quick Select Suggestion Pills if none selected */}
+          {availableLawyers.length > 0 && !searchedLawyer && (
+            <div className="pt-2 border-t border-slate-200/60 flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] text-slate-400 font-medium mr-1">Frequent:</span>
+              {availableLawyers.slice(0, 5).map((name) => (
+                <button
+                  key={name}
+                  onClick={() => {
+                    setLawyerName(name);
+                    void handleGenerate(name, hearingDate);
+                  }}
+                  className="text-[11px] text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg px-2 py-0.5 transition-colors"
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Action bar when data is present */}
+        {searchedLawyer && matchedRecords.length > 0 && (
+          <div className="flex items-center justify-between px-1 print:hidden">
+            <span className="text-xs text-slate-500">
+              Found <strong className="text-slate-800">{matchedRecords.length} cases</strong> across{" "}
+              <strong className="text-slate-800">{groupedData.length} court halls</strong>
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="small"
+                icon={copied ? <ClipboardCheck size={13} className="text-emerald-600" /> : <Clipboard size={13} />}
+                onClick={handleCopyText}
+                className="text-xs font-medium"
+              >
+                {copied ? "Copied!" : "Copy Text"}
+              </Button>
+              <Button
+                size="small"
+                icon={<Printer size={13} />}
+                onClick={handlePrint}
+                className="text-xs font-medium"
+              >
+                Print Sheet
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Formatted Sheet: Matches the User's Reference Image Exactly */}
+        {searchedLawyer && matchedRecords.length > 0 ? (
+          <div
+            ref={printRef}
+            className="bg-white rounded-2xl border border-slate-200 p-8 shadow-xs space-y-7 text-slate-900 font-sans print:border-none print:shadow-none print:p-0"
+          >
+            {/* 1. Large Top Centered Lawyer Name */}
+            <div className="text-center space-y-1">
+              <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 m-0">
+                {searchedLawyer}
+              </h2>
+              <div className="text-xs font-medium text-slate-500">
+                Hearing Schedule • {dayjs(hearingDate).format("dddd, MMMM D, YYYY")}
+              </div>
+            </div>
+
+            {/* 2. Court Halls and Stages */}
+            <div className="space-y-8 pt-2">
+              {groupedData.map((hallGroup) => (
+                <div key={hallGroup.courtHall} className="space-y-4">
+                  {/* Court Hall Name Heading */}
+                  <div className="border-b-2 border-slate-900 pb-1.5 flex items-baseline justify-between">
+                    <h3 className="text-base font-bold text-slate-900 m-0 tracking-tight">
+                      Court Hall Name (Ex: {hallGroup.courtHall})
+                    </h3>
+                    <span className="text-xs font-semibold text-slate-500 font-mono">
+                      {hallGroup.totalCases} {hallGroup.totalCases === 1 ? "case" : "cases"}
+                    </span>
+                  </div>
+
+                  {/* Stages and Cases */}
+                  <div className="space-y-4 pl-1">
+                    {hallGroup.stages.map((stageGroup) => (
+                      <div key={stageGroup.stage} className="space-y-1.5">
+                        <div className="text-xs font-semibold text-slate-700 capitalize">
+                          Case stage (ex {stageGroup.stage.toLowerCase()}):
+                        </div>
+                        <div className="text-xs text-slate-800 leading-relaxed font-mono bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
+                          {stageGroup.cases.join(", ")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : searchedLawyer && !loading ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
+            <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center font-bold">
+              <User size={18} />
+            </div>
+            <div className="text-sm font-semibold text-slate-800">
+              No cases listed for {searchedLawyer}
+            </div>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              No hearings were indexed for this advocate on {hearingDate}. Try selecting another hearing date or double-check the spelling.
+            </p>
+          </div>
+        ) : (
+          <div className="bg-slate-50/50 rounded-2xl border border-dashed border-slate-200 p-10 text-center space-y-2">
+            <div className="w-10 h-10 rounded-full bg-white text-slate-400 mx-auto flex items-center justify-center shadow-xs">
+              <User size={18} />
+            </div>
+            <div className="text-xs font-semibold text-slate-700">
+              Ready to generate cause list sheet
+            </div>
+            <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+              Type or select an advocate name above, and click <strong>Generate</strong> to format the court hall diary slip.
+            </p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

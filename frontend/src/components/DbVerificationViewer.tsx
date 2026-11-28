@@ -1,0 +1,567 @@
+import { useEffect, useState } from "react";
+import {
+  Button,
+  Input,
+  Modal,
+  Pagination,
+  Radio,
+  Select,
+  Table,
+  Tag,
+  Tooltip,
+  message,
+} from "antd";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  Download,
+  Eye,
+  FileCode,
+  HardDrive,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Table as TableIcon,
+} from "lucide-react";
+import { getDbDownloadUrl, getDbStats, queryDbTable } from "../services/api";
+import type { DbStatsResponse, DbTableQueryResponse } from "../types/causelist";
+
+export function DbVerificationViewer() {
+  const [stats, setStats] = useState<DbStatsResponse | null>(null);
+  const [selectedTable, setSelectedTable] = useState<string>("causelist_records");
+  const [loading, setLoading] = useState(false);
+  const [tableData, setTableData] = useState<DbTableQueryResponse | null>(null);
+
+  // Filters
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
+  const [verificationFilter, setVerificationFilter] = useState<"all" | "needs_verification" | "verified">("all");
+
+  // Detail Modal
+  const [inspectRow, setInspectRow] = useState<Record<string, any> | null>(null);
+
+  useEffect(() => {
+    void loadStats();
+  }, []);
+
+  useEffect(() => {
+    void loadTableRows();
+  }, [selectedTable, page, pageSize, selectedDate, verificationFilter]);
+
+  async function loadStats() {
+    try {
+      const data = await getDbStats();
+      setStats(data);
+    } catch {
+      message.error("Failed to load SQLite database statistics.");
+    }
+  }
+
+  async function loadTableRows() {
+    setLoading(true);
+    try {
+      const needsVer =
+        verificationFilter === "needs_verification"
+          ? true
+          : verificationFilter === "verified"
+          ? false
+          : undefined;
+
+      const data = await queryDbTable({
+        table_name: selectedTable,
+        page,
+        page_size: pageSize,
+        search: searchTerm || undefined,
+        hearing_date: selectedDate || undefined,
+        needs_verification: needsVer,
+      });
+      setTableData(data);
+    } catch {
+      message.error("Failed to query database table.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleSearchSubmit() {
+    setPage(1);
+    void loadTableRows();
+  }
+
+  function handleResetFilters() {
+    setSearchTerm("");
+    setSelectedDate(undefined);
+    setVerificationFilter("all");
+    setPage(1);
+  }
+
+  function handleDownloadDb() {
+    window.open(getDbDownloadUrl(), "_blank");
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* DB Overview Header Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        {/* DB File Info */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Database Engine
+            </span>
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live SQLite
+            </span>
+          </div>
+          <div className="text-base font-bold text-slate-900 truncate">
+            {stats ? stats.db_filename : "causelist.db"}
+          </div>
+          <div className="text-[11px] text-slate-400 truncate mt-1">
+            Path: <code className="text-slate-600 bg-slate-50 px-1 rounded">{stats?.db_path || "backend/data/causelist.db"}</code>
+          </div>
+        </div>
+
+        {/* DB Size */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Storage Size
+            </span>
+            <HardDrive size={15} className="text-slate-400" />
+          </div>
+          <div className="text-2xl font-bold text-slate-900">
+            {stats ? stats.file_size_formatted : "--"}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">
+            {stats?.file_size_bytes.toLocaleString()} bytes on disk
+          </div>
+        </div>
+
+        {/* Total Records */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Total Parsed Records
+            </span>
+            <Database size={15} className="text-slate-400" />
+          </div>
+          <div className="text-2xl font-bold text-blue-600">
+            {stats ? stats.total_records.toLocaleString() : "--"}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">
+            In table <code className="text-slate-600 font-mono">causelist_records</code>
+          </div>
+        </div>
+
+        {/* Stored Days */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Collection Runs
+            </span>
+            <TableIcon size={15} className="text-slate-400" />
+          </div>
+          <div className="text-2xl font-bold text-slate-900">
+            {stats ? stats.total_collections : "--"}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">
+            Across {stats?.dates.length || 0} unique hearing dates
+          </div>
+        </div>
+      </div>
+
+      {/* Action Toolbar */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          {/* Table Switcher */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500 mr-1">Inspect Table:</span>
+            <Radio.Group
+              value={selectedTable}
+              onChange={(e) => {
+                setSelectedTable(e.target.value);
+                setPage(1);
+              }}
+              size="small"
+              buttonStyle="solid"
+            >
+              <Radio.Button value="causelist_records">
+                causelist_records ({stats?.total_records || 0})
+              </Radio.Button>
+              <Radio.Button value="daily_collections">
+                daily_collections ({stats?.total_collections || 0})
+              </Radio.Button>
+            </Radio.Group>
+          </div>
+
+          {/* Action buttons: Refresh and Download */}
+          <div className="flex items-center gap-2">
+            <Button
+              size="small"
+              icon={<RefreshCw size={13} className={loading ? "animate-spin" : ""} />}
+              onClick={() => {
+                void loadStats();
+                void loadTableRows();
+              }}
+              className="text-xs"
+            >
+              Refresh
+            </Button>
+            <Button
+              size="small"
+              icon={<Download size={13} />}
+              onClick={handleDownloadDb}
+              className="text-xs font-medium text-slate-700"
+            >
+              Download SQLite .db
+            </Button>
+          </div>
+        </div>
+
+        {/* Filters Bar for causelist_records */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
+          <div className="lg:col-span-4">
+            <Input
+              prefix={<Search size={13} className="text-slate-400 mr-1" />}
+              placeholder="Search case no, advocate, court, judge, party..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onPressEnter={handleSearchSubmit}
+              allowClear
+              size="small"
+              className="text-xs"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <Select
+              className="w-full text-xs"
+              size="small"
+              placeholder="Filter by Hearing Date"
+              value={selectedDate}
+              onChange={(val) => {
+                setSelectedDate(val);
+                setPage(1);
+              }}
+              allowClear
+              options={(stats?.dates || []).map((d) => ({
+                label: `${d.hearing_date} (${d.record_count} cases)`,
+                value: d.hearing_date,
+              }))}
+            />
+          </div>
+
+          {selectedTable === "causelist_records" && (
+            <div className="lg:col-span-3">
+              <Select
+                className="w-full text-xs"
+                size="small"
+                value={verificationFilter}
+                onChange={(val) => {
+                  setVerificationFilter(val);
+                  setPage(1);
+                }}
+                options={[
+                  { label: "All Verification States", value: "all" },
+                  { label: "Needs Verification Only (Flagged)", value: "needs_verification" },
+                  { label: "Verified / Clean Only", value: "verified" },
+                ]}
+              />
+            </div>
+          )}
+
+          <div className="lg:col-span-2 flex items-center gap-2">
+            <Button
+              size="small"
+              type="primary"
+              className="bg-slate-900 text-white text-xs flex-1"
+              onClick={handleSearchSubmit}
+            >
+              Filter
+            </Button>
+            {(searchTerm || selectedDate || verificationFilter !== "all") && (
+              <Button size="small" onClick={handleResetFilters} className="text-xs text-slate-500">
+                Clear
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Table Data View */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <div>
+            Showing rows from <code className="font-mono text-slate-800 font-semibold">{selectedTable}</code>
+          </div>
+          <div>
+            Total Matching: <strong className="text-slate-800">{tableData?.total || 0}</strong> rows
+          </div>
+        </div>
+
+        {selectedTable === "causelist_records" ? (
+          <Table
+            rowKey="id"
+            size="small"
+            loading={loading}
+            dataSource={tableData?.rows || []}
+            pagination={false}
+            scroll={{ x: 1050 }}
+            onRow={(row) => ({
+              onClick: () => setInspectRow(row),
+              className: "cursor-pointer hover:bg-slate-50/80 transition-colors",
+            })}
+            columns={[
+              {
+                title: "ID",
+                dataIndex: "id",
+                width: 65,
+                render: (v) => <span className="text-xs text-slate-400 font-mono">#{v}</span>,
+              },
+              {
+                title: "Date",
+                dataIndex: "hearing_date",
+                width: 100,
+                render: (v) => <span className="text-xs font-medium text-slate-700">{v}</span>,
+              },
+              {
+                title: "Case Number",
+                dataIndex: "case_number",
+                width: 150,
+                render: (v, r) => (
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-xs text-slate-900">{v || "Unnumbered"}</span>
+                    {r.needs_verification === 1 && (
+                      <Tooltip title={`Flagged: ${r.verification_reason || "Check data"}`}>
+                        <AlertTriangle size={13} className="text-amber-500 shrink-0" />
+                      </Tooltip>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                title: "Advocate",
+                dataIndex: "lawyer_name",
+                width: 140,
+                render: (v) => <span className="text-xs text-slate-800 font-medium">{v || "-"}</span>,
+              },
+              {
+                title: "Court Hall",
+                dataIndex: "court_hall",
+                width: 100,
+                render: (v) => <Tag className="text-[11px] font-mono">{v || "-"}</Tag>,
+              },
+              {
+                title: "District & Court",
+                dataIndex: "district",
+                render: (_, r) => (
+                  <div className="text-xs text-slate-600 truncate max-w-[200px]">
+                    <span className="font-medium text-slate-800">{r.district}</span>
+                    {r.court_name && <span className="text-slate-400"> • {r.court_name}</span>}
+                  </div>
+                ),
+              },
+              {
+                title: "Stage",
+                dataIndex: "case_stage",
+                width: 110,
+                render: (v) => <span className="text-xs text-slate-500 truncate block">{v || "-"}</span>,
+              },
+              {
+                title: "Channel Origin",
+                dataIndex: "telegram_channel",
+                width: 130,
+                render: (v) => <span className="text-[11px] text-slate-400 truncate block font-mono">{v}</span>,
+              },
+              {
+                title: "Action",
+                width: 70,
+                render: (_, r) => (
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Eye size={13} className="text-slate-400" />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInspectRow(r);
+                    }}
+                  />
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <Table
+            rowKey="hearing_date"
+            size="small"
+            loading={loading}
+            dataSource={tableData?.rows || []}
+            pagination={false}
+            scroll={{ x: 800 }}
+            onRow={(row) => ({
+              onClick: () => setInspectRow(row),
+              className: "cursor-pointer hover:bg-slate-50/80 transition-colors",
+            })}
+            columns={[
+              {
+                title: "Hearing Date",
+                dataIndex: "hearing_date",
+                width: 120,
+                render: (v) => <span className="text-xs font-bold text-slate-900">{v}</span>,
+              },
+              {
+                title: "Complete",
+                dataIndex: "is_complete",
+                width: 90,
+                render: (v) =>
+                  v === 1 ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-medium">
+                      <CheckCircle2 size={12} /> Yes
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-rose-700 bg-rose-50 px-2 py-0.5 rounded font-medium">
+                      <ShieldAlert size={12} /> Partial
+                    </span>
+                  ),
+              },
+              {
+                title: "Demo Mode",
+                dataIndex: "is_demo_data",
+                width: 90,
+                render: (v) =>
+                  v === 1 ? (
+                    <Tag color="orange" className="text-[10px]">Demo</Tag>
+                  ) : (
+                    <Tag color="green" className="text-[10px]">Real Feeds</Tag>
+                  ),
+              },
+              {
+                title: "Channels (Checked / OK / Failed)",
+                render: (_, r) => (
+                  <span className="text-xs text-slate-700">
+                    <strong>{r.total_channels_checked}</strong> total •{" "}
+                    <span className="text-emerald-700">{r.successful_channels} ok</span> •{" "}
+                    <span className="text-rose-700">{r.failed_channels} failed</span>
+                  </span>
+                ),
+              },
+              {
+                title: "Docs Downloaded",
+                dataIndex: "documents_downloaded",
+                width: 130,
+                render: (v) => <span className="text-xs font-semibold text-slate-800">{v} files</span>,
+              },
+              {
+                title: "Updated At",
+                dataIndex: "updated_at",
+                width: 160,
+                render: (v) => <span className="text-xs text-slate-400 font-mono">{v}</span>,
+              },
+              {
+                title: "Action",
+                width: 70,
+                render: (_, r) => (
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Eye size={13} className="text-slate-400" />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInspectRow(r);
+                    }}
+                  />
+                ),
+              },
+            ]}
+          />
+        )}
+
+        {/* Pagination */}
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+          <span className="text-xs text-slate-400">
+            Page {page} of {Math.max(1, Math.ceil((tableData?.total || 0) / pageSize))}
+          </span>
+          <Pagination
+            size="small"
+            current={page}
+            pageSize={pageSize}
+            total={tableData?.total || 0}
+            showSizeChanger
+            pageSizeOptions={["15", "25", "50", "100"]}
+            onChange={(newPage, newPageSize) => {
+              setPage(newPage);
+              setPageSize(newPageSize);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Row Raw Data Inspector Modal */}
+      <Modal
+        open={Boolean(inspectRow)}
+        onCancel={() => setInspectRow(null)}
+        footer={null}
+        width={700}
+        title={
+          <div className="flex items-center gap-2">
+            <FileCode size={16} className="text-slate-700" />
+            <span className="font-semibold text-sm text-slate-900">
+              Raw Record Inspector ({selectedTable})
+            </span>
+          </div>
+        }
+      >
+        {inspectRow && (
+          <div className="space-y-4 pt-2 text-xs">
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                Primary Attributes
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-slate-700">
+                {Object.entries(inspectRow)
+                  .filter(([k]) => !k.endsWith("_json"))
+                  .map(([key, value]) => (
+                    <div key={key} className="flex flex-col border-b border-slate-200/40 pb-1">
+                      <span className="text-[10px] text-slate-400 uppercase font-mono">{key}</span>
+                      <span className="font-medium text-slate-900 break-words">
+                        {value === null || value === undefined
+                          ? "-"
+                          : typeof value === "boolean"
+                          ? String(value)
+                          : String(value)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {/* If JSON columns exist, render formatted */}
+            {Object.entries(inspectRow)
+              .filter(([k]) => k.endsWith("_json"))
+              .map(([key, value]) => {
+                let formatted = "";
+                try {
+                  formatted = JSON.stringify(JSON.parse(value), null, 2);
+                } catch {
+                  formatted = String(value);
+                }
+                return (
+                  <div key={key} className="border border-slate-200/80 rounded-xl p-3 bg-slate-900 text-slate-200 space-y-1">
+                    <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">
+                      {key}
+                    </div>
+                    <pre className="text-[11px] font-mono overflow-x-auto max-h-48 text-emerald-400 m-0">
+                      {formatted}
+                    </pre>
+                  </div>
+                );
+              })}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

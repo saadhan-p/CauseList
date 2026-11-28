@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Database,
   FileText,
   History,
   LayoutDashboard,
@@ -41,12 +42,6 @@ function AppShell() {
   const mainNavItems = [
     {
       key: "/",
-      label: "Overview",
-      icon: <LayoutDashboard size={16} />,
-      badge: latestFetch ? `${latestFetch.records_extracted}` : undefined,
-    },
-    {
-      key: "/causelist",
       label: "Cause List",
       icon: <ListFilter size={16} />,
       badge: "Roster",
@@ -60,18 +55,18 @@ function AppShell() {
 
   function getBreadcrumb() {
     switch (location.pathname) {
-      case "/causelist":
-        return "Cause List Roster";
+      case "/admin":
+        return "Admin Operations & Ingestion";
       case "/reports":
         return "Analytics & Reports";
       default:
-        return "Daily Collection Overview";
+        return "Cause List Roster";
     }
   }
 
   function handleQuickSearch(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter" && searchQuery.trim()) {
-      navigate(`/causelist`);
+      navigate(`/?q=${encodeURIComponent(searchQuery.trim())}`);
     }
   }
 
@@ -142,11 +137,39 @@ function AppShell() {
 
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
-                DATA & FEEDS
+                ADMINISTRATION & FEEDS
               </div>
               <nav className="space-y-0.5 text-xs text-slate-600">
                 <button
-                  onClick={() => navigate("/")}
+                  onClick={() => navigate("/admin")}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all ${
+                    location.pathname === "/admin"
+                      ? "bg-slate-100 text-slate-900 font-semibold"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <LayoutDashboard size={15} className={location.pathname === "/admin" ? "text-slate-900" : "text-slate-400"} />
+                    <span>Admin Operations</span>
+                  </div>
+                  {latestFetch && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                      {latestFetch.records_extracted}
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => navigate("/admin", { state: { tab: "database" } })}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Database size={15} className="text-slate-400" />
+                    <span>Database Viewer</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">SQLite</span>
+                </button>
+                <button
+                  onClick={() => navigate("/admin", { state: { tab: "channels" } })}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
                 >
                   <div className="flex items-center gap-2.5">
@@ -156,12 +179,12 @@ function AppShell() {
                   <span className="text-[10px] text-slate-400">4 Active</span>
                 </button>
                 <button
-                  onClick={() => navigate("/causelist")}
+                  onClick={() => navigate("/admin", { state: { tab: "upload" } })}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
                 >
                   <div className="flex items-center gap-2.5">
                     <FileText size={15} className="text-slate-400" />
-                    <span>Court Rosters</span>
+                    <span>Manual Ingest</span>
                   </div>
                 </button>
               </nav>
@@ -230,13 +253,34 @@ function AppShell() {
               />
             </div>
 
-            <button
-              onClick={() => setAuditLogOpen(true)}
-              className="text-xs text-slate-600 hover:text-slate-900 font-medium px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
-            >
-              <History size={13} />
-              <span>View audit log</span>
-            </button>
+            {/* Admin Switcher & Audit Log button */}
+            <div className="flex items-center gap-2">
+              {location.pathname === "/admin" ? (
+                <button
+                  onClick={() => navigate("/")}
+                  className="text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 font-semibold px-2.5 py-1 rounded-lg border border-blue-200 transition-colors flex items-center gap-1.5"
+                >
+                  <ListFilter size={13} />
+                  <span>Public Cause List</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => navigate("/admin")}
+                  className="text-xs text-slate-700 bg-slate-50 hover:bg-slate-100 font-semibold px-2.5 py-1 rounded-lg border border-slate-200 transition-colors flex items-center gap-1.5"
+                >
+                  <ShieldCheck size={13} className="text-slate-700" />
+                  <span>Admin Operations</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => setAuditLogOpen(true)}
+                className="text-xs text-slate-600 hover:text-slate-900 font-medium px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+              >
+                <History size={13} />
+                <span>View audit log</span>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -246,6 +290,16 @@ function AppShell() {
             <Route
               path="/"
               element={
+                <CauseList
+                  selectedDate={selectedDate}
+                  onDateChange={setSelectedDate}
+                  latestFetch={latestFetch}
+                />
+              }
+            />
+            <Route
+              path="/admin"
+              element={
                 <Dashboard
                   selectedDate={selectedDate}
                   onDateChange={setSelectedDate}
@@ -254,16 +308,7 @@ function AppShell() {
                 />
               }
             />
-            <Route
-              path="/causelist"
-              element={
-                <CauseList
-                  selectedDate={selectedDate}
-                  onDateChange={setSelectedDate}
-                  latestFetch={latestFetch}
-                />
-              }
-            />
+            <Route path="/causelist" element={<Navigate to="/" replace />} />
             <Route
               path="/reports"
               element={<Reports selectedDate={selectedDate} onDateChange={setSelectedDate} />}

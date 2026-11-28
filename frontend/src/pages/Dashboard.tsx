@@ -15,14 +15,18 @@ import {
   Calendar,
   Check,
   Database,
+  ListFilter,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
+  Table as TableIcon,
   Trash2,
   Upload as UploadIcon,
 } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
+import { DbVerificationViewer } from "../components/DbVerificationViewer";
 import {
   addChannel,
   deleteChannel,
@@ -53,18 +57,25 @@ export function Dashboard({
   latestFetch,
   onFetchComplete,
 }: DashboardProps) {
+  const location = useLocation();
   const [loading, setLoading] = useState(false);
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
   const [storedDates, setStoredDates] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "channels" | "upload">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "channels" | "upload" | "database">("overview");
   const [form] = Form.useForm();
 
   const todayStr = dayjs().format("YYYY-MM-DD");
   const tomorrowStr = dayjs().add(1, "day").format("YYYY-MM-DD");
   const selectedPreset =
     selectedDate === todayStr ? "today" : selectedDate === tomorrowStr ? "tomorrow" : "custom";
+
+  useEffect(() => {
+    if (location.state && (location.state as { tab?: "overview" | "channels" | "upload" | "database" }).tab) {
+      setActiveTab((location.state as { tab: "overview" | "channels" | "upload" | "database" }).tab);
+    }
+  }, [location.state]);
 
   useEffect(() => {
     void loadMetadata();
@@ -183,13 +194,32 @@ export function Dashboard({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 m-0">
-            Daily Cause List Aggregator
+            Admin Operations & Feed Ingestion
           </h1>
           <p className="text-xs text-slate-500 mt-1 mb-0">
-            Manage Karnataka judiciary cause lists, automated Telegram channel feeds, and OCR parsing.
+            Manage Karnataka judiciary Telegram feeds, trigger automated scraping, upload raw documents, and monitor ingestion health.
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Link to="/">
+            <Button
+              icon={<ListFilter size={14} />}
+              className="border-slate-200 text-slate-700 hover:text-slate-900 font-medium"
+            >
+              Public Cause List
+            </Button>
+          </Link>
+          <Button
+            icon={<TableIcon size={14} />}
+            onClick={() => setActiveTab("database")}
+            className={
+              activeTab === "database"
+                ? "bg-slate-900 text-white hover:bg-slate-800"
+                : "border-slate-200 text-slate-700 hover:text-slate-900 font-medium"
+            }
+          >
+            Verify DB
+          </Button>
           <Button
             icon={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
             loading={loading}
@@ -217,7 +247,7 @@ export function Dashboard({
         <div className="lg:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 py-2">
-              WORKSPACE
+              ADMIN CONTROLS
             </div>
             <nav className="space-y-1">
               <button
@@ -266,6 +296,22 @@ export function Dashboard({
                   <span>Manual Upload</span>
                 </div>
               </button>
+
+              <button
+                onClick={() => setActiveTab("database")}
+                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "database"
+                    ? "bg-slate-100/90 text-slate-900 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <TableIcon size={15} className="text-slate-500" />
+                  <span>Database Viewer</span>
+                </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/60">
+                  SQLite
+                </span>
+              </button>
             </nav>
 
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 pt-5 pb-2">
@@ -295,7 +341,11 @@ export function Dashboard({
 
         {/* Center & Right Hero Cards */}
         <div className="lg:col-span-9 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+          {activeTab === "database" ? (
+            <DbVerificationViewer />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
             {/* Center Hero Card (Reference: "Next payout" card) */}
             <div className="md:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between">
               <div>
@@ -722,8 +772,10 @@ export function Dashboard({
               ]}
             />
           </div>
-        </div>
-      </div>
+        </>
+      )}
+    </div>
+  </div>
 
       {/* Modal: Add Telegram Channel */}
       <Modal

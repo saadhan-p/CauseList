@@ -1,7 +1,8 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from app.config import BASE_DIR
 from app.models import (
     CauseListRecord,
@@ -211,4 +212,129 @@ def list_stored_dates() -> List[str]:
             "SELECT hearing_date FROM daily_collections ORDER BY hearing_date DESC"
         ).fetchall()
     return [r["hearing_date"] for r in rows]
+
+
+def get_db_stats() -> Dict[str, Any]:
+    init_db()
+    file_size = 0
+    if DB_PATH.exists():
+        file_size = os.path.getsize(DB_PATH)
+
+    def format_size(bytes_num: int) -> str:
+        for unit in ["B", "KB", "MB", "GB"]:
+            if bytes_num < 1024.0:
+                return f"{bytes_num:.2f} {unit}"
+            bytes_num /= 1024.0
+        return f"{bytes_num:.2f} TB"
+
+    tables_info = []
+    total_records = 0
+    total_collections = 0
+    dates_breakdown = []
+
+    with _get_conn() as conn:
+        for tbl in ["causelist_records", "daily_collections"]:
+            cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+            col_info = conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+            cols = [c["name"] for c in col_info]
+            tables_info.append({
+                "name": tbl,
+                "row_count": cnt,
+                "columns": cols,
+            })
+            if tbl == "causelist_records":
+                total_records = cnt
+            elif tbl == "daily_collections":
+                total_collections = cnt
+
+        rows = conn.execute(
+            """
+            SELECT hearing_date, COUNT(*) as record_count 
+            FROM causelist_records 
+            GROUP BY hearing_date 
+            ORDER BY hearing_date DESC
+            """
+        ).fetchall()
+        for r in rows:
+            dates_breakdown.append({
+                "hearing_date": r["hearing_date"],
+                "record_count": r["record_count"],
+            })
+
+    return {
+        "db_path": str(DB_PATH),
+        "db_filename": DB_PATH.name,
+        "file_size_bytes": file_size,
+        "file_size_formatted": format_size(file_size),
+        "total_records": total_records,
+        "total_collections": total_collections,
+        "tables": tables_info,
+        "dates": dates_breakdown,
+    }
+
+
+def query_table(
+    table_name: str,
+    limit: int = 50,
+    offset: int = 0,
+    search: Optional[str] = None,
+    hearing_date: Optional[str] = None,
+    needs_verification: Optional[bool] = None,
+) -> Dict[str, Any]:
+    init_db()
+    allowed_tables = {"causelist_records", "daily_collections"}
+    if table_name not in allowed_tables:
+        table_name = "causelist_records"
+
+    limit = min(max(1, limit), 200)
+    offset = max(0, offset)
+
+    where_clauses = []
+    params: List[Any] = []
+
+    if table_name == "causelist_records":
+        if hearing_date:
+            where_clauses.append("hearing_date = ?")
+            params.append(hearing_date)
+        if needs_verification is not None:
+            where_clauses.append("needs_verification = ?")
+            params.append(1 if needs_verification else 0)
+        if search and search.strip():
+            search_pattern = f"%{search.strip()}%"
+            where_clauses.append(
+                "(case_number LIKE ? OR lawyer_name LIKE ? OR court_hall LIKE ? OR district LIKE ? OR court_name LIKE ? OR petitioner LIKE ? OR respondent LIKE ? OR judge_name LIKE ?)"
+            )
+            params.extend([search_pattern] * 8)
+    elif table_name == "daily_collections":
+        if hearing_date:
+            where_clauses.append("hearing_date = ?")
+            params.append(hearing_date)
+        if search and search.strip():
+            search_pattern = f"%{search.strip()}%"
+            where_clauses.append("hearing_date LIKE ?")
+            params.append(search_pattern)
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+    with _get_conn() as conn:
+        col_info = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+        columns = [c["name"] for c in col_info]
+
+        count_sql = f"SELECT COUNT(*) FROM {table_name} {where_sql}"
+        total = conn.execute(count_sql, params).fetchone()[0]
+
+        order_col = "id" if "id" in columns else "hearing_date"
+        query_sql = f"SELECT * FROM {table_name} {where_sql} ORDER BY {order_col} DESC LIMIT ? OFFSET ?"
+        rows_data = conn.execute(query_sql, params + [limit, offset]).fetchall()
+        rows = [dict(r) for r in rows_data]
+
+    return {
+        "table_name": table_name,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "columns": columns,
+        "rows": rows,
+    }
+
 

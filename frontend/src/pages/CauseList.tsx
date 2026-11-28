@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Button,
   DatePicker,
@@ -9,15 +9,17 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import {
-  Download,
-  FileSpreadsheet,
-  Search,
-  X,
   ChevronRight,
+  ListFilter,
+  Search,
+  ShieldCheck,
+  X,
 } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
-import { exportFile, getDistricts, searchCauseList } from "../services/api";
+import { LawyerCauseListModal } from "../components/LawyerCauseListModal";
+import { getDistricts, searchCauseList } from "../services/api";
 import type { CauseListRecord, FetchCauseListResponse } from "../types/causelist";
 
 interface CauseListProps {
@@ -27,17 +29,34 @@ interface CauseListProps {
 }
 
 export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseListProps) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [records, setRecords] = useState<CauseListRecord[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState<"pdf" | "excel" | null>(null);
   const [selectedCase, setSelectedCase] = useState<CauseListRecord | null>(null);
+  const [makeListModalOpen, setMakeListModalOpen] = useState(false);
+
+  const availableLawyers = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of records) {
+      if (r.lawyer_name?.trim()) set.add(r.lawyer_name.trim());
+    }
+    return Array.from(set).sort();
+  }, [records]);
 
   const [lawyerName, setLawyerName] = useState("");
   const [courtHall, setCourtHall] = useState("");
   const [district, setDistrict] = useState<string | undefined>(undefined);
   const [courtName, setCourtName] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(searchParams.get("q") || "");
+
+  useEffect(() => {
+    const q = searchParams.get("q");
+    if (q !== null && q !== query) {
+      setQuery(q);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     void getDistricts().then(setDistricts).catch(() => { });
@@ -74,25 +93,6 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
     setQuery("");
   }
 
-  async function handleExport(format: "pdf" | "excel") {
-    setExporting(format);
-    try {
-      await exportFile(format, {
-        hearing_date: selectedDate,
-        lawyer_name: lawyerName || undefined,
-        court_hall: courtHall || undefined,
-        district: district || undefined,
-        court_name: courtName || undefined,
-        query: query || undefined,
-      });
-      message.success(`Generated ${format.toUpperCase()} export`);
-    } catch {
-      message.error(`Failed to export ${format.toUpperCase()}`);
-    } finally {
-      setExporting(null);
-    }
-  }
-
   const hasFilters = Boolean(
     lawyerName || courtHall || district || courtName || query
   );
@@ -111,22 +111,19 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         </div>
         <div className="flex items-center gap-2">
           <Button
-            icon={<Download size={14} />}
-            loading={exporting === "pdf"}
-            onClick={() => handleExport("pdf")}
-            disabled={records.length === 0}
-            className="text-xs font-medium"
+            type="primary"
+            icon={<ListFilter size={14} />}
+            onClick={() => setMakeListModalOpen(true)}
+            className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold h-[32px] px-3.5 flex items-center gap-1.5"
           >
-            Export PDF
+            Make List
           </Button>
           <Button
-            icon={<FileSpreadsheet size={14} />}
-            loading={exporting === "excel"}
-            onClick={() => handleExport("excel")}
-            disabled={records.length === 0}
-            className="text-xs font-medium"
+            icon={<ShieldCheck size={14} className="text-slate-600" />}
+            onClick={() => navigate("/admin")}
+            className="text-xs font-medium border-slate-200 h-[32px]"
           >
-            Export Excel
+            Admin Ingestion
           </Button>
         </div>
       </div>
@@ -250,6 +247,37 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
           rowKey={(r) => `${r.case_number}_${r.court_hall}_${r.source_message_id}`}
           loading={loading}
           dataSource={records}
+          locale={{
+            emptyText: (
+              <div className="py-12 text-center space-y-3">
+                <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                  <Search size={18} />
+                </div>
+                <div className="text-sm font-semibold text-slate-800">No cause list cases found</div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  No records match your active search or filters for{" "}
+                  <span className="font-semibold text-slate-700">{selectedDate}</span>.
+                  If today's cause lists haven't been fetched yet, you can trigger data collection from the Admin Operations dashboard.
+                </p>
+                <div className="pt-2 flex items-center justify-center gap-2">
+                  {hasFilters && (
+                    <Button size="small" onClick={handleReset}>
+                      Clear Filters
+                    </Button>
+                  )}
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<ShieldCheck size={13} />}
+                    onClick={() => navigate("/admin")}
+                    className="bg-slate-900 text-white hover:bg-slate-800"
+                  >
+                    Open Admin Ingestion
+                  </Button>
+                </div>
+              </div>
+            ),
+          }}
           pagination={{
             pageSize: 15,
             showTotal: (total, range) => (
@@ -360,6 +388,13 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
       </div>
 
       <CaseDetailModal record={selectedCase} onClose={() => setSelectedCase(null)} />
+      <LawyerCauseListModal
+        open={makeListModalOpen}
+        onClose={() => setMakeListModalOpen(false)}
+        initialLawyerName={lawyerName}
+        initialDate={selectedDate}
+        availableLawyers={availableLawyers}
+      />
     </div>
   );
 }

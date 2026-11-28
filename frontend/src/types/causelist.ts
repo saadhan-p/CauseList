@@ -107,3 +107,35 @@ export interface SearchFilters {
   query?: string;
 }
 
+export interface DbTableInfo {
+  name: string;
+  row_count: number;
+  columns: string[];
+}
+
+export interface DbDateBreakdown {
+  hearing_date: string;
+  record_count: number;
+}
+
+export interface DbStatsResponse {
+  db_path: string;
+  db_filename: string;
+  file_size_bytes: number;
+  file_size_formatted: string;
+  total_records: number;
+  total_collections: number;
+  tables: DbTableInfo[];
+  dates: DbDateBreakdown[];
+}
+
+export interface DbTableQueryResponse {
+  table_name: string;
+  total: number;
+  limit: number;
+  offset: number;
+  columns: string[];
+  rows: Record<string, any>[];
+}
+
+

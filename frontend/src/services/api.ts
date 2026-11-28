@@ -5,6 +5,8 @@ import type {
   ChannelConfig,
   CourtHallReportItem,
   DailySummaryResponse,
+  DbStatsResponse,
+  DbTableQueryResponse,
   FetchCauseListResponse,
   LawyerReportItem,
   SearchFilters,
@@ -139,4 +141,27 @@ export async function exportFile(format: "pdf" | "excel", filters: SearchFilters
   link.remove();
   window.URL.revokeObjectURL(url);
 }
+
+export async function getDbStats(): Promise<DbStatsResponse> {
+  const { data } = await api.get("/api/admin/db/stats");
+  return data;
+}
+
+export async function queryDbTable(params: {
+  table_name: string;
+  page?: number;
+  page_size?: number;
+  search?: string;
+  hearing_date?: string;
+  needs_verification?: boolean;
+}): Promise<DbTableQueryResponse> {
+  const { data } = await api.get("/api/admin/db/table", { params });
+  return data;
+}
+
+export function getDbDownloadUrl(): string {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || "";
+  return `${baseUrl}/api/admin/db/download`;
+}
+
 
