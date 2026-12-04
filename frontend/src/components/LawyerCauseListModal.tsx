@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import {
   Clipboard,
   ClipboardCheck,
+  FileText,
   ListFilter,
   Printer,
   Search,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react";
 import { searchCauseList } from "../services/api";
 import type { CauseListRecord } from "../types/causelist";
+import { ProcessMemoStep } from "./ProcessMemoStep";
 
 interface Props {
   open: boolean;
@@ -42,10 +44,12 @@ export function LawyerCauseListModal({
   const [matchedRecords, setMatchedRecords] = useState<CauseListRecord[]>([]);
   const [searchedLawyer, setSearchedLawyer] = useState("");
   const [copied, setCopied] = useState(false);
+  const [step, setStep] = useState<"list" | "memo">("list");
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
+      setStep("list");
       const nameToUse = initialLawyerName || lawyerName;
       setHearingDate(initialDate);
       if (nameToUse) {
@@ -63,6 +67,7 @@ export function LawyerCauseListModal({
     }
 
     setLoading(true);
+    setStep("list");
     try {
       const records = await searchCauseList({
         hearing_date: date,
@@ -120,9 +125,9 @@ export function LawyerCauseListModal({
     text += `Hearing Date: ${hearingDate}\n\n`;
 
     for (const hallGroup of groupedData) {
-      text += `Court Hall Name (Ex: ${hallGroup.courtHall})\n\n`;
+      text += `Court Hall: ${hallGroup.courtHall}\n\n`;
       for (const stageGroup of hallGroup.stages) {
-        text += `Case stage (ex ${stageGroup.stage.toLowerCase()}):\n`;
+        text += `Case Stage (${stageGroup.stage}):\n`;
         text += `${stageGroup.cases.join(", ")}\n\n`;
       }
       text += `\n`;
@@ -153,16 +158,33 @@ export function LawyerCauseListModal({
       open={open}
       onCancel={onClose}
       footer={null}
-      width={760}
+      width={step === "memo" ? 1200 : 760}
       centered
+      style={{ maxWidth: "calc(100vw - 16px)" }}
       className="lawyer-cause-list-modal"
       title={
         <div className="flex items-center gap-2 pb-1 border-b border-slate-100">
-          <ListFilter size={18} className="text-slate-800" />
-          <span className="font-bold text-base text-slate-900">Make Lawyer Cause List</span>
+          {step === "memo" ? (
+            <FileText size={18} className="text-slate-800" />
+          ) : (
+            <ListFilter size={18} className="text-slate-800" />
+          )}
+          <span className="font-bold text-base text-slate-900">
+            {step === "memo" ? "Fill Process Memo Forms (PDF)" : "Make Lawyer Cause List"}
+          </span>
         </div>
       }
     >
+      {step === "memo" && searchedLawyer && matchedRecords.length > 0 ? (
+        <div className="pt-2">
+          <ProcessMemoStep
+            lawyerName={searchedLawyer}
+            hearingDate={hearingDate}
+            records={matchedRecords}
+            onBack={() => setStep("list")}
+          />
+        </div>
+      ) : (
       <div className="space-y-5 pt-3">
         {/* Search & Configuration Bar */}
         <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3 print:hidden">
@@ -234,12 +256,12 @@ export function LawyerCauseListModal({
 
         {/* Action bar when data is present */}
         {searchedLawyer && matchedRecords.length > 0 && (
-          <div className="flex items-center justify-between px-1 print:hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1 print:hidden">
             <span className="text-xs text-slate-500">
               Found <strong className="text-slate-800">{matchedRecords.length} cases</strong> across{" "}
               <strong className="text-slate-800">{groupedData.length} court halls</strong>
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="small"
                 icon={copied ? <ClipboardCheck size={13} className="text-emerald-600" /> : <Clipboard size={13} />}
@@ -256,6 +278,15 @@ export function LawyerCauseListModal({
               >
                 Print Sheet
               </Button>
+              <Button
+                type="primary"
+                size="small"
+                icon={<FileText size={13} />}
+                onClick={() => setStep("memo")}
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+              >
+                Fill Process Memo PDF ({matchedRecords.length})
+              </Button>
             </div>
           </div>
         )}
@@ -264,11 +295,11 @@ export function LawyerCauseListModal({
         {searchedLawyer && matchedRecords.length > 0 ? (
           <div
             ref={printRef}
-            className="bg-white rounded-2xl border border-slate-200 p-8 shadow-xs space-y-7 text-slate-900 font-sans print:border-none print:shadow-none print:p-0"
+            className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-8 shadow-xs space-y-6 sm:space-y-7 text-slate-900 font-sans print:border-none print:shadow-none print:p-0"
           >
             {/* 1. Large Top Centered Lawyer Name */}
             <div className="text-center space-y-1">
-              <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 m-0">
+              <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight text-slate-900 m-0 break-words">
                 {searchedLawyer}
               </h2>
               <div className="text-xs font-medium text-slate-500">
@@ -283,7 +314,7 @@ export function LawyerCauseListModal({
                   {/* Court Hall Name Heading */}
                   <div className="border-b-2 border-slate-900 pb-1.5 flex items-baseline justify-between">
                     <h3 className="text-base font-bold text-slate-900 m-0 tracking-tight">
-                      Court Hall Name (Ex: {hallGroup.courtHall})
+                      Court Hall: {hallGroup.courtHall}
                     </h3>
                     <span className="text-xs font-semibold text-slate-500 font-mono">
                       {hallGroup.totalCases} {hallGroup.totalCases === 1 ? "case" : "cases"}
@@ -295,7 +326,7 @@ export function LawyerCauseListModal({
                     {hallGroup.stages.map((stageGroup) => (
                       <div key={stageGroup.stage} className="space-y-1.5">
                         <div className="text-xs font-semibold text-slate-700 capitalize">
-                          Case stage (ex {stageGroup.stage.toLowerCase()}):
+                          Case Stage ({stageGroup.stage.toLowerCase()}):
                         </div>
                         <div className="text-xs text-slate-800 leading-relaxed font-mono bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
                           {stageGroup.cases.join(", ")}
@@ -333,6 +364,7 @@ export function LawyerCauseListModal({
           </div>
         )}
       </div>
+      )}
     </Modal>
   );
 }

@@ -15,8 +15,6 @@ HEADERS = [
     "Respondent",
     "Lawyer Name",
     "Case Stage",
-    "Telegram Channel",
-    "Message ID",
     "Needs Verification",
 ]
 
@@ -48,8 +46,6 @@ def export_records_to_excel(records: List[CauseListRecord], hearing_date: str) -
             rec.respondent,
             rec.lawyer_name,
             rec.case_stage,
-            rec.telegram_channel,
-            rec.source_message_id,
             "Yes" if rec.needs_verification else "No",
         ])
 

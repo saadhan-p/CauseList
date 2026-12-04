@@ -9,9 +9,20 @@
     margin: 0;
     background-color: #f6f8fa;
     color: #1e293b;
+    overflow-x: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (max-width: 640px) {
+    .ant-modal {
+      max-width: calc(100vw - 16px) !important;
+      margin: 8px auto !important;
+    }
+    .ant-modal .ant-modal-content {
+      padding: 16px !important;
+    }
   }
 }
 

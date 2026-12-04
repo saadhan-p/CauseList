@@ -119,14 +119,95 @@ export interface DbDateBreakdown {
 }
 
 export interface DbStatsResponse {
+  dialect: string;
   db_path: string;
   db_filename: string;
   file_size_bytes: number;
   file_size_formatted: string;
+  database_total_bytes?: number;
+  database_total_formatted?: string;
+  freelist_pages: number;
   total_records: number;
   total_collections: number;
   tables: DbTableInfo[];
   dates: DbDateBreakdown[];
+}
+
+export interface DbMaintenanceResponse {
+  dialect: string;
+  before_bytes: number;
+  after_bytes: number;
+  reclaimed_bytes: number;
+}
+
+export interface DeleteDayResponse {
+  hearing_date: string;
+  deleted_records: number;
+  deleted_collection: boolean;
+}
+
+export interface PurgeDaysResponse {
+  keep_days: number;
+  cutoff_date: string;
+  deleted_dates: string[];
+  deleted_records: number;
+}
+
+export interface FetchJobStatusResponse {
+  job_id: string;
+  hearing_date: string;
+  status: "queued" | "running" | "completed" | "failed";
+  percent: number;
+  stage: string;
+  detail: string;
+  completed_items: number;
+  total_items: number;
+  records_found: number;
+  result?: FetchCauseListResponse | null;
+  error?: string | null;
+}
+
+export interface AdminAuthStatus {
+  auth_required: boolean;
+  authenticated: boolean;
+  locked?: boolean;
+  retry_after_seconds?: number;
+  remaining_attempts?: number;
+  max_attempts?: number;
+}
+
+export interface AdminLoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  event_type: string;
+  hearing_date: string | null;
+  summary: string;
+  details: Record<string, any>;
+  created_at: string | null;
+}
+
+export interface ProcessMemoItem {
+  court_hall_number: string;
+  case_prefix: string;
+  case_number_part: string;
+  case_year: string;
+  petitioner: string;
+  respondent: string;
+  process_type: "SUMMONS" | "NBW";
+  process_fee: "₹2" | "₹3";
+  party_witness: string;
+  memo_date: string;
+}
+
+export interface ProcessMemoBatchRequest {
+  lawyer_name: string;
+  hearing_date: string;
+  items: ProcessMemoItem[];
 }
 
 export interface DbTableQueryResponse {

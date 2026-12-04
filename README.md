@@ -12,8 +12,8 @@ Aggregates, normalizes, deduplicates, stores, and searches Karnataka court cause
 - **Parsing, Normalization & Deduplication (`backend/app/parser/`)**:
   - Extracts hearing date, district, court name, court hall, judge name, case number, petitioner, respondent, advocate name, and stage.
   - Deduplicates reposted cases across channels while preserving all `telegram_channel` and `source_message_id` references.
-- **Local SQLite Persistence (`backend/app/db.py`)**:
-  - Saves fetched daily collections and case records to `backend/data/causelist.db` so data persists across restarts and auto-loads in the UI.
+- **PostgreSQL Persistence & Alembic Migrations (`backend/app/db.py`, `backend/app/orm_models.py`)**:
+  - Persists configured channels, daily collections, per-channel ingestion runs, fingerprinted case records, and audit logs in PostgreSQL via SQLAlchemy 2.x and Alembic.
 - **Search, Reports & Exports**:
   - Filter by **Hearing Date**, **Lawyer / Advocate** (dot/space-insensitive), **Court Hall** (`SCCH12`, `SCCH-12`, `SCCH01`, etc.), **District**, **Court Name**, and free-text query.
   - Column sorting in the UI and `sort_by` / `sort_order` in the API.
@@ -29,6 +29,7 @@ CauseList/
 │   │   ├── main.py
 │   │   ├── config.py
 │   │   ├── db.py
+│   │   ├── orm_models.py
 │   │   ├── models.py
 │   │   ├── telegram/
 │   │   │   ├── client.py
@@ -48,9 +49,12 @@ CauseList/
 │   │   │   ├── pdf_exporter.py
 │   │   │   └── excel_exporter.py
 │   │   └── routes/
+│   │       ├── admin.py
 │   │       ├── channels.py
 │   │       ├── causelist.py
 │   │       └── reports.py
+│   ├── alembic/
+│   ├── alembic.ini
 │   ├── scripts/
 │   │   ├── telegram_login.py
 │   │   └── inspect_channel.py
@@ -90,8 +94,15 @@ TELEGRAM_API_HASH=your_api_hash
 TELEGRAM_PHONE=+919876543210
 TELEGRAM_SESSION_NAME=karnataka_causelist
 FRONTEND_URL=http://localhost:5173
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/causelist
 TELEGRAM_CHANNELS=@channel1,https://t.me/bengalurusmallcausescourts
 ENABLE_DEMO_DATA=false
+```
+
+Run PostgreSQL migrations:
+
+```bash
+./venv/bin/alembic upgrade head
 ```
 
 Complete the one-time Telethon OTP login:
@@ -117,7 +128,6 @@ cd frontend
 npm install
 npm run dev
 ```
-
 Open http://localhost:5173
 
 ## Useful Commands
@@ -128,11 +138,13 @@ Open http://localhost:5173
   ./venv/bin/python -m scripts.inspect_channel https://t.me/bengalurusmallcausescourts
   ```
 - **Run backend tests**:
+  
   ```bash
   cd backend
   ./venv/bin/python -m pytest -v
   ```
 - **Typecheck & build frontend**:
+  
   ```bash
   cd frontend
   npx tsc --noEmit && npm run build
@@ -149,7 +161,7 @@ Open http://localhost:5173
 | `GET` | `/api/districts` | List Karnataka districts |
 | `POST` | `/api/causelist/fetch` | Fetch and persist cause lists for a date |
 | `POST` | `/api/causelist/upload` | Manually upload PDF, Excel, CSV, or image |
-| `GET` | `/api/causelist/dates` | List dates saved in local SQLite DB |
+| `GET` | `/api/causelist/dates` | List dates saved in PostgreSQL DB |
 | `GET` | `/api/causelist/collection` | Load saved collection for a date |
 | `GET` | `/api/causelist/search` | Filter and sort cases |
 | `GET` | `/api/causelist/summary` | Daily totals and channel status |

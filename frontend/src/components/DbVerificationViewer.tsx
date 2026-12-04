@@ -4,6 +4,7 @@ import {
   Input,
   Modal,
   Pagination,
+  Popconfirm,
   Radio,
   Select,
   Table,
@@ -15,16 +16,23 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
-  Download,
   Eye,
   FileCode,
   HardDrive,
   RefreshCw,
   Search,
   ShieldAlert,
+  Sparkles,
   Table as TableIcon,
+  Trash2,
 } from "lucide-react";
-import { getDbDownloadUrl, getDbStats, queryDbTable } from "../services/api";
+import {
+  compactDatabase,
+  deleteDay,
+  getDbStats,
+  purgeOldDays,
+  queryDbTable,
+} from "../services/api";
 import type { DbStatsResponse, DbTableQueryResponse } from "../types/causelist";
 
 export function DbVerificationViewer() {
@@ -42,6 +50,7 @@ export function DbVerificationViewer() {
 
   // Detail Modal
   const [inspectRow, setInspectRow] = useState<Record<string, any> | null>(null);
+  const [keepDays, setKeepDays] = useState<number>(3);
 
   useEffect(() => {
     void loadStats();
@@ -56,7 +65,7 @@ export function DbVerificationViewer() {
       const data = await getDbStats();
       setStats(data);
     } catch {
-      message.error("Failed to load SQLite database statistics.");
+      message.error("Failed to load PostgreSQL database statistics.");
     }
   }
 
@@ -98,9 +107,65 @@ export function DbVerificationViewer() {
     setPage(1);
   }
 
-  function handleDownloadDb() {
-    window.open(getDbDownloadUrl(), "_blank");
+  async function handleCompactDb() {
+    setLoading(true);
+    try {
+      const res = await compactDatabase();
+      const kb = (res.reclaimed_bytes / 1024).toFixed(1);
+      message.success(
+        res.reclaimed_bytes > 0
+          ? `Vacuumed ${res.dialect} DB — reclaimed ${kb} KB`
+          : `Analyzed ${res.dialect} DB — statistics refreshed`
+      );
+      await loadStats();
+      await loadTableRows();
+    } catch {
+      message.error("Database optimization failed.");
+    } finally {
+      setLoading(false);
+    }
   }
+
+  async function handleDeleteDay(hearingDate: string) {
+    setLoading(true);
+    try {
+      const res = await deleteDay(hearingDate);
+      message.success(`Deleted ${res.deleted_records} records for ${hearingDate}`);
+      if (selectedDate === hearingDate) {
+        setSelectedDate(undefined);
+      }
+      await loadStats();
+      await loadTableRows();
+    } catch {
+      message.error(`Failed to delete ${hearingDate}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePurgeOldDays() {
+    setLoading(true);
+    try {
+      const res = await purgeOldDays(keepDays);
+      if (res.deleted_dates.length === 0 && res.deleted_records === 0) {
+        message.info(`No days older than ${keepDays} days (cutoff: ${res.cutoff_date})`);
+      } else {
+        message.success(
+          `Purged ${res.deleted_dates.length} day(s) and ${res.deleted_records} records`
+        );
+        await loadStats();
+        await loadTableRows();
+      }
+    } catch {
+      message.error("Failed to purge old days.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const tableCounts = Object.fromEntries(
+    (stats?.tables || []).map((t) => [t.name, t.row_count])
+  );
 
   return (
     <div className="space-y-5">
@@ -112,15 +177,16 @@ export function DbVerificationViewer() {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Database Engine
             </span>
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live SQLite
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>{" "}
+              {stats?.dialect || "postgresql"}
             </span>
           </div>
           <div className="text-base font-bold text-slate-900 truncate">
-            {stats ? stats.db_filename : "causelist.db"}
+            {stats ? stats.db_filename : "causelist"}
           </div>
           <div className="text-[11px] text-slate-400 truncate mt-1">
-            Path: <code className="text-slate-600 bg-slate-50 px-1 rounded">{stats?.db_path || "backend/data/causelist.db"}</code>
+            URL: <code className="text-slate-600 bg-slate-50 px-1 rounded">{stats?.db_path || "postgresql://localhost:5432/causelist"}</code>
           </div>
         </div>
 
@@ -136,7 +202,12 @@ export function DbVerificationViewer() {
             {stats ? stats.file_size_formatted : "--"}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            {stats?.file_size_bytes.toLocaleString()} bytes on disk
+            {stats?.file_size_bytes?.toLocaleString() || 0} bytes in app tables
+            {stats?.database_total_formatted ? (
+              <span className="block text-[10px] text-slate-400/90 mt-0.5">
+                {stats.database_total_formatted} total DB (incl. PG system catalogs)
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -177,8 +248,9 @@ export function DbVerificationViewer() {
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           {/* Table Switcher */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap max-w-full">
             <span className="text-xs font-semibold text-slate-500 mr-1">Inspect Table:</span>
+            <div className="overflow-x-auto max-w-full pb-1">
             <Radio.Group
               value={selectedTable}
               onChange={(e) => {
@@ -187,17 +259,28 @@ export function DbVerificationViewer() {
               }}
               size="small"
               buttonStyle="solid"
+              className="whitespace-nowrap"
             >
               <Radio.Button value="causelist_records">
-                causelist_records ({stats?.total_records || 0})
+                causelist_records ({tableCounts.causelist_records ?? 0})
               </Radio.Button>
               <Radio.Button value="daily_collections">
-                daily_collections ({stats?.total_collections || 0})
+                daily_collections ({tableCounts.daily_collections ?? 0})
+              </Radio.Button>
+              <Radio.Button value="channels">
+                channels ({tableCounts.channels ?? 0})
+              </Radio.Button>
+              <Radio.Button value="ingestion_runs">
+                ingestion_runs ({tableCounts.ingestion_runs ?? 0})
+              </Radio.Button>
+              <Radio.Button value="audit_logs">
+                audit_logs ({tableCounts.audit_logs ?? 0})
               </Radio.Button>
             </Radio.Group>
+            </div>
           </div>
 
-          {/* Action buttons: Refresh and Download */}
+          {/* Action buttons: Refresh, Optimize, and Download */}
           <div className="flex items-center gap-2">
             <Button
               size="small"
@@ -212,12 +295,46 @@ export function DbVerificationViewer() {
             </Button>
             <Button
               size="small"
-              icon={<Download size={13} />}
-              onClick={handleDownloadDb}
+              icon={<Sparkles size={13} />}
+              onClick={handleCompactDb}
               className="text-xs font-medium text-slate-700"
             >
-              Download SQLite .db
+              Vacuum / Analyze
             </Button>
+            <Popconfirm
+              title={`Purge days older than ${keepDays} days?`}
+              description={
+                <div className="space-y-2 pt-1">
+                  <div className="text-xs text-slate-500">
+                    Deletes stored collections and case records older than the retention window.
+                  </div>
+                  <Select
+                    size="small"
+                    value={keepDays}
+                    onChange={setKeepDays}
+                    className="w-full"
+                    options={[
+                      { label: "Keep last 3 days", value: 3 },
+                      { label: "Keep last 7 days", value: 7 },
+                      { label: "Keep last 14 days", value: 14 },
+                      { label: "Keep last 30 days", value: 30 },
+                    ]}
+                  />
+                </div>
+              }
+              onConfirm={handlePurgeOldDays}
+              okText="Purge"
+              okButtonProps={{ danger: true }}
+            >
+              <Button
+                size="small"
+                danger
+                icon={<Trash2 size={13} />}
+                className="text-xs font-medium"
+              >
+                Purge &gt;{keepDays}d
+              </Button>
+            </Popconfirm>
           </div>
         </div>
 
@@ -378,22 +495,35 @@ export function DbVerificationViewer() {
               },
               {
                 title: "Action",
-                width: 70,
+                width: 95,
                 render: (_, r) => (
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<Eye size={13} className="text-slate-400" />}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setInspectRow(r);
-                    }}
-                  />
+                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<Eye size={13} className="text-slate-400" />}
+                      onClick={() => setInspectRow(r)}
+                    />
+                    <Popconfirm
+                      title={`Delete ${r.hearing_date}?`}
+                      description="Removes all cases and collection runs for this date."
+                      onConfirm={() => handleDeleteDay(r.hearing_date)}
+                      okText="Delete"
+                      okButtonProps={{ danger: true }}
+                    >
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<Trash2 size={13} />}
+                      />
+                    </Popconfirm>
+                  </div>
                 ),
               },
             ]}
           />
-        ) : (
+        ) : selectedTable === "daily_collections" ? (
           <Table
             rowKey="hearing_date"
             size="small"
@@ -462,8 +592,63 @@ export function DbVerificationViewer() {
               },
               {
                 title: "Action",
-                width: 70,
+                width: 95,
                 render: (_, r) => (
+                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<Eye size={13} className="text-slate-400" />}
+                      onClick={() => setInspectRow(r)}
+                    />
+                    <Popconfirm
+                      title={`Delete ${r.hearing_date}?`}
+                      description="Removes all cases and collection runs for this date."
+                      onConfirm={() => handleDeleteDay(r.hearing_date)}
+                      okText="Delete"
+                      okButtonProps={{ danger: true }}
+                    >
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<Trash2 size={13} />}
+                      />
+                    </Popconfirm>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <Table
+            rowKey={(r) => String(r.id ?? r.hearing_date ?? JSON.stringify(r))}
+            size="small"
+            loading={loading}
+            dataSource={tableData?.rows || []}
+            pagination={false}
+            scroll={{ x: 900 }}
+            onRow={(row) => ({
+              onClick: () => setInspectRow(row),
+              className: "cursor-pointer hover:bg-slate-50/80 transition-colors",
+            })}
+            columns={[
+              ...(tableData?.columns || [])
+                .filter((col) => !col.endsWith("_json"))
+                .slice(0, 7)
+                .map((col) => ({
+                  title: col,
+                  dataIndex: col,
+                  render: (v: unknown) => (
+                    <span className="text-xs text-slate-700 truncate block max-w-[200px]">
+                      {v === null || v === undefined ? "-" : String(v)}
+                    </span>
+                  ),
+                })),
+              {
+                title: "Action",
+                width: 70,
+                render: (_: unknown, r: Record<string, any>) => (
                   <Button
                     size="small"
                     type="text"

@@ -39,12 +39,7 @@ htmlcov/
 *.session
 *.session-journal
 
-# Databases & local storage
-*.db
-*.sqlite
-*.sqlite3
-backend/data/
-data/
+# Local temp & scratch directories
 backend/tmp/
 tmp/
 

@@ -10,6 +10,7 @@ Install these before starting:
 
 - **Python**: `3.11` or `3.12` (`python3 --version`)
 - **Node.js**: `20+` and `npm` (`node --version && npm --version`)
+- **PostgreSQL**: `14+` running locally or accessible via `DATABASE_URL`
 - **Git**: Latest (`git --version`)
 - **Telegram Account**: An active Telegram account (mobile or desktop) that has joined the target court channels.
 
@@ -18,9 +19,8 @@ Install these before starting:
 ## 2. Security Rules (Read First)
 
 Never commit or share these files/credentials in Git:
-- `backend/.env` (contains your `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_PHONE`)
+- `backend/.env` (contains your `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_PHONE`, and `DATABASE_URL`)
 - `backend/*.session` (contains your authenticated Telegram session)
-- `backend/data/causelist.db` (local SQLite database)
 
 All three are already listed in [.gitignore](file:///Users/mpavan/Documents/CauseList/.gitignore).
 
@@ -70,12 +70,20 @@ TELEGRAM_API_HASH=your_32_character_api_hash
 TELEGRAM_PHONE=+919876543210
 TELEGRAM_SESSION_NAME=karnataka_causelist
 FRONTEND_URL=http://localhost:5173
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/causelist
 
 # Comma-separated channel usernames or links (use @ or https://t.me/..., NOT #)
 TELEGRAM_CHANNELS=https://t.me/bengalurusmallcausescourts
 
 # Set to false once Telegram credentials are configured
 ENABLE_DEMO_DATA=false
+```
+
+Create the PostgreSQL database and apply migrations:
+
+```bash
+createdb causelist
+cd backend && ./venv/bin/alembic upgrade head
 ```
 
 ### 4.3 One-Time Telegram Login (OTP Verification)
@@ -122,7 +130,7 @@ Open **http://localhost:5173** in your browser.
 
 1. **Dashboard (`http://localhost:5173`)**:
    - Select a **Hearing Date** and click **Fetch Cause Lists**.
-   - The backend sequentially checks all configured channels, clicks any inline court-hall buttons (`SCCH01`–`SCCH26`, etc.), downloads/parses PDFs/HTML/Excel/Images, deduplicates records, and saves everything to `backend/data/causelist.db`.
+   - The backend sequentially checks all configured channels, clicks any inline court-hall buttons (`SCCH01`–`SCCH26`, etc.), downloads/parses PDFs/HTML/Excel/Images, deduplicates records, and saves everything to PostgreSQL.
    - Previously fetched dates appear under **Saved in Local DB** and auto-load when selected.
    - You can also add/remove channels at runtime via **+ Add Channel** or manually upload a file via **Upload PDF / Excel / Image**.
 2. **Cause List (`http://localhost:5173/causelist`)**:

@@ -1,24 +1,37 @@
+import asyncio
+import logging
 from typing import Dict, List, Optional
+import uuid
 from app.config import settings
-from app.db import list_stored_dates, load_collection, load_records, save_collection
+from app.db import (
+    get_fetch_job_db,
+    list_stored_dates,
+    load_collection,
+    load_records,
+    save_collection,
+    upsert_fetch_job_db,
+)
 from app.models import (
     CauseListRecord,
     ChannelCollectionStatus,
-    ChannelConfig,
     ChannelResult,
     DailySummaryResponse,
     FetchCauseListResponse,
+    FetchJobStatusResponse,
 )
 from app.parser.normalizer import deduplicate_records
 from app.services.demo_data import get_demo_causelist
 from app.telegram.channel_registry import channel_registry
-from app.telegram.collector import collect_from_channels
+from app.telegram.collector import ProgressCallback, collect_from_channels
+
+logger = logging.getLogger(__name__)
 
 
 class CauseListService:
-    """Manages daily cause list collection, caching, deduplication, and summaries."""
+    """Manages daily cause list collection, persistence, deduplication, and summaries."""
 
     def __init__(self) -> None:
+        # Retained as a no-op dict for test compatibility; DB is the single source of truth.
         self._cache: Dict[str, FetchCauseListResponse] = {}
 
     async def fetch_for_date(
@@ -26,7 +39,13 @@ class CauseListService:
         hearing_date: str,
         channel_ids: Optional[List[str]] = None,
         use_demo_if_unconfigured: bool = True,
+        progress_cb: Optional[ProgressCallback] = None,
     ) -> FetchCauseListResponse:
+        def _emit(pct: int, stage: str, detail: str, done: int = 0, total: int = 0, recs: int = 0) -> None:
+            if progress_cb is not None:
+                progress_cb(pct, stage, detail, done, total, recs)
+
+        _emit(5, "Preparing collection", f"Loading enabled channels for {hearing_date}...", 0, 0, 0)
         channels = channel_registry.list_channels(enabled_only=True)
         if channel_ids:
             id_set = set(channel_ids)
@@ -35,6 +54,7 @@ class CauseListService:
         is_demo = False
         if not settings.telegram_configured or not channels:
             if use_demo_if_unconfigured and settings.enable_demo_data:
+                _emit(45, "Generating demo data", f"Simulating channels for {hearing_date}...", 0, 1, 0)
                 records, channel_results, docs_downloaded, warnings = get_demo_causelist(hearing_date)
                 is_demo = True
             else:
@@ -58,12 +78,25 @@ class CauseListService:
             raw_records, channel_results, docs_downloaded, warnings = await collect_from_channels(
                 hearing_date=hearing_date,
                 channels=channels,
+                progress_cb=progress_cb,
+            )
+            _emit(
+                88,
+                "Deduplicating records",
+                f"Normalizing & merging {len(raw_records)} extracted rows...",
+                docs_downloaded,
+                docs_downloaded,
+                len(raw_records),
             )
             records = deduplicate_records(raw_records)
 
         successful = sum(1 for c in channel_results if c.status == ChannelCollectionStatus.SUCCESS)
         empty = sum(1 for c in channel_results if c.status == ChannelCollectionStatus.EMPTY)
-        failed = sum(1 for c in channel_results if c.status in (ChannelCollectionStatus.FAILED, ChannelCollectionStatus.UNCONFIGURED))
+        failed = sum(
+            1
+            for c in channel_results
+            if c.status in (ChannelCollectionStatus.FAILED, ChannelCollectionStatus.UNCONFIGURED)
+        )
         needs_verif = sum(1 for r in records if r.needs_verification)
 
         response = FetchCauseListResponse(
@@ -81,11 +114,113 @@ class CauseListService:
             records=records,
             warnings=warnings,
         )
-        self._cache[hearing_date] = response
-        save_collection(response)
+        _emit(
+            94,
+            "Saving to PostgreSQL",
+            f"Upserting {len(records)} deduplicated cases...",
+            docs_downloaded,
+            docs_downloaded,
+            len(records),
+        )
+        save_collection(response, event_type="fetch_collection")
+        _emit(
+            100,
+            "Fetch complete",
+            f"Collected {len(records)} cases across {docs_downloaded} files",
+            docs_downloaded,
+            docs_downloaded,
+            len(records),
+        )
         return response
 
-    def add_manual_records(self, hearing_date: str, new_records: List[CauseListRecord], warnings: List[str]) -> FetchCauseListResponse:
+    def start_fetch_job(
+        self,
+        hearing_date: str,
+        channel_ids: Optional[List[str]] = None,
+        use_demo_if_unconfigured: bool = True,
+    ) -> FetchJobStatusResponse:
+        job_id = uuid.uuid4().hex[:12]
+        job = FetchJobStatusResponse(
+            job_id=job_id,
+            hearing_date=hearing_date,
+            status="running",
+            percent=2,
+            stage="Starting fetch job",
+            detail=f"Preparing collection for {hearing_date}...",
+        )
+        upsert_fetch_job_db(job)
+
+        last_persist_pct = 2
+        last_persist_done = 0
+
+        def _update_progress(
+            pct: int, stage: str, detail: str, done: int, total: int, recs: int
+        ) -> None:
+            nonlocal last_persist_pct, last_persist_done
+            bounded_pct = max(2, min(100, pct))
+            # Persist on meaningful progress steps so polling sees live state without DB spam
+            if bounded_pct != last_persist_pct or done != last_persist_done or bounded_pct >= 90:
+                last_persist_pct = bounded_pct
+                last_persist_done = done
+                upsert_fetch_job_db(
+                    FetchJobStatusResponse(
+                        job_id=job_id,
+                        hearing_date=hearing_date,
+                        status="running",
+                        percent=bounded_pct,
+                        stage=stage,
+                        detail=detail,
+                        completed_items=done,
+                        total_items=total,
+                        records_found=recs,
+                    )
+                )
+
+        async def _runner() -> None:
+            try:
+                res = await self.fetch_for_date(
+                    hearing_date=hearing_date,
+                    channel_ids=channel_ids,
+                    use_demo_if_unconfigured=use_demo_if_unconfigured,
+                    progress_cb=_update_progress,
+                )
+                upsert_fetch_job_db(
+                    FetchJobStatusResponse(
+                        job_id=job_id,
+                        hearing_date=hearing_date,
+                        status="completed",
+                        percent=100,
+                        stage="Fetch complete",
+                        detail=f"Indexed {res.records_extracted} cases from {res.documents_downloaded} files",
+                        completed_items=res.documents_downloaded,
+                        total_items=res.documents_downloaded,
+                        records_found=res.records_extracted,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("Background fetch job %s failed for %s", job_id, hearing_date)
+                err_msg = str(exc) or type(exc).__name__
+                upsert_fetch_job_db(
+                    FetchJobStatusResponse(
+                        job_id=job_id,
+                        hearing_date=hearing_date,
+                        status="failed",
+                        percent=last_persist_pct,
+                        stage="Fetch failed",
+                        detail=err_msg,
+                        error=err_msg,
+                    )
+                )
+
+        asyncio.create_task(_runner())
+        return job
+
+    def get_fetch_job(self, job_id: str) -> Optional[FetchJobStatusResponse]:
+        return get_fetch_job_db(job_id)
+
+    def add_manual_records(
+        self, hearing_date: str, new_records: List[CauseListRecord], warnings: List[str]
+    ) -> FetchCauseListResponse:
         existing = self.get_collection(hearing_date)
         base_records = existing.records if existing else []
         merged = deduplicate_records(base_records + new_records)
@@ -100,7 +235,11 @@ class CauseListService:
             total_channels_checked=len(channel_results),
             successful_channels=sum(1 for c in channel_results if c.status == ChannelCollectionStatus.SUCCESS),
             empty_channels=sum(1 for c in channel_results if c.status == ChannelCollectionStatus.EMPTY),
-            failed_channels=sum(1 for c in channel_results if c.status in (ChannelCollectionStatus.FAILED, ChannelCollectionStatus.UNCONFIGURED)),
+            failed_channels=sum(
+                1
+                for c in channel_results
+                if c.status in (ChannelCollectionStatus.FAILED, ChannelCollectionStatus.UNCONFIGURED)
+            ),
             documents_downloaded=docs,
             records_extracted=len(merged),
             records_requiring_verification=sum(1 for r in merged if r.needs_verification),
@@ -108,53 +247,51 @@ class CauseListService:
             records=merged,
             warnings=all_warnings,
         )
-        self._cache[hearing_date] = response
-        save_collection(response)
+        save_collection(
+            response,
+            event_type="manual_upload",
+            audit_summary=f"Manual upload merged {len(new_records)} records into {hearing_date} (total {len(merged)})",
+        )
         return response
 
     def get_collection(self, hearing_date: str) -> Optional[FetchCauseListResponse]:
-        cached = self._cache.get(hearing_date)
-        if cached:
-            return cached
-        stored = load_collection(hearing_date)
-        if stored:
-            self._cache[hearing_date] = stored
-        return stored
+        return load_collection(hearing_date)
 
-    def get_records(self, hearing_date: str) -> List[CauseListRecord]:
-        cached = self._cache.get(hearing_date)
-        if cached:
-            return cached.records
-        return load_records(hearing_date)
+    def get_records(
+        self,
+        hearing_date: str,
+        district: Optional[str] = None,
+        court_name: Optional[str] = None,
+    ) -> List[CauseListRecord]:
+        return load_records(hearing_date, district=district, court_name=court_name)
 
     def get_stored_dates(self) -> List[str]:
         return list_stored_dates()
 
     def get_summary(self, hearing_date: str) -> Optional[DailySummaryResponse]:
-        cached = self.get_collection(hearing_date)
-        if not cached:
+        stored = self.get_collection(hearing_date)
+        if not stored:
             return None
-        lawyers = {r.lawyer_name for r in cached.records if r.lawyer_name}
-        halls = {r.court_hall for r in cached.records if r.court_hall}
-        districts = {r.district for r in cached.records if r.district}
+        lawyers = {r.lawyer_name for r in stored.records if r.lawyer_name}
+        halls = {r.court_hall for r in stored.records if r.court_hall}
+        districts = {r.district for r in stored.records if r.district}
         return DailySummaryResponse(
-            hearing_date=cached.hearing_date,
-            is_complete=cached.is_complete,
-            is_demo_data=cached.is_demo_data,
-            total_channels_checked=cached.total_channels_checked,
-            successful_channels=cached.successful_channels,
-            empty_channels=cached.empty_channels,
-            failed_channels=cached.failed_channels,
-            documents_downloaded=cached.documents_downloaded,
-            total_records=len(cached.records),
-            records_requiring_verification=cached.records_requiring_verification,
+            hearing_date=stored.hearing_date,
+            is_complete=stored.is_complete,
+            is_demo_data=stored.is_demo_data,
+            total_channels_checked=stored.total_channels_checked,
+            successful_channels=stored.successful_channels,
+            empty_channels=stored.empty_channels,
+            failed_channels=stored.failed_channels,
+            documents_downloaded=stored.documents_downloaded,
+            total_records=len(stored.records),
+            records_requiring_verification=stored.records_requiring_verification,
             unique_lawyers=len(lawyers),
             unique_court_halls=len(halls),
             unique_districts=len(districts),
-            channel_results=cached.channel_results,
-            warnings=cached.warnings,
+            channel_results=stored.channel_results,
+            warnings=stored.warnings,
         )
 
 
 causelist_service = CauseListService()
-

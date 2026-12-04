@@ -1,20 +1,113 @@
 import axios from "axios";
 import type {
+  AdminAuthStatus,
+  AdminLoginResponse,
+  AuditLogEntry,
   CauseListRecord,
   ChannelAccessType,
   ChannelConfig,
   CourtHallReportItem,
   DailySummaryResponse,
+  DbMaintenanceResponse,
   DbStatsResponse,
   DbTableQueryResponse,
+  DeleteDayResponse,
   FetchCauseListResponse,
+  FetchJobStatusResponse,
   LawyerReportItem,
+  ProcessMemoBatchRequest,
+  PurgeDaysResponse,
   SearchFilters,
 } from "../types/causelist";
+
+const ADMIN_TOKEN_KEY = "causelist_admin_token";
+
+export function getAdminToken(): string | null {
+  try {
+    return window.localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string): void {
+  try {
+    window.localStorage.setItem(ADMIN_TOKEN_KEY, token);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearAdminToken(): void {
+  try {
+    window.localStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "",
 });
+
+api.interceptors.request.use((config) => {
+  const token = getAdminToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export async function getAdminAuthStatus(): Promise<AdminAuthStatus> {
+  const { data } = await api.get("/api/admin/auth/status");
+  return data;
+}
+
+export async function loginAdmin(
+  username: string,
+  password: string
+): Promise<AdminLoginResponse> {
+  const { data } = await api.post("/api/admin/auth/login", { username, password });
+  setAdminToken(data.access_token);
+  return data;
+}
+
+export async function getAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
+  const { data } = await api.get("/api/admin/audit-logs", { params: { limit } });
+  return data;
+}
+
+export async function generateProcessMemoPdfBlob(
+  payload: ProcessMemoBatchRequest
+): Promise<Blob> {
+  const response = await api.post("/api/export/process-memo", payload, {
+    responseType: "blob",
+  });
+  return new Blob([response.data], { type: "application/pdf" });
+}
+
+export async function previewProcessMemoPages(
+  payload: ProcessMemoBatchRequest
+): Promise<{ total_pages: number; rendered_pages: number; preview_pages: string[] }> {
+  const { data } = await api.post("/api/export/process-memo/preview", payload);
+  return data;
+}
+
+export async function exportProcessMemoPdf(
+  payload: ProcessMemoBatchRequest,
+  downloadFilename?: string
+): Promise<void> {
+  const blob = await generateProcessMemoPdfBlob(payload);
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  const fallbackName = `process_memo_${(payload.lawyer_name || "lawyer").replace(/\s+/g, "_")}_${payload.hearing_date || "memo"}.pdf`;
+  link.setAttribute("download", downloadFilename || fallbackName);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
 
 export async function getHealth(): Promise<{
   status: string;
@@ -54,11 +147,34 @@ export async function fetchCauseList(
   hearingDate: string,
   channels?: string[]
 ): Promise<FetchCauseListResponse> {
-  const { data } = await api.post("/api/causelist/fetch", {
+  const { data } = await api.post(
+    "/api/causelist/fetch",
+    {
+      hearing_date: hearingDate,
+      channels,
+      use_demo_if_unconfigured: true,
+    },
+    { timeout: 300000 }
+  );
+  return data;
+}
+
+export async function startFetchCauseList(
+  hearingDate: string,
+  channels?: string[]
+): Promise<FetchJobStatusResponse> {
+  const { data } = await api.post("/api/causelist/fetch/start", {
     hearing_date: hearingDate,
     channels,
     use_demo_if_unconfigured: true,
   });
+  return data;
+}
+
+export async function getFetchCauseListStatus(
+  jobId: string
+): Promise<FetchJobStatusResponse> {
+  const { data } = await api.get(`/api/causelist/fetch/status/${encodeURIComponent(jobId)}`);
   return data;
 }
 
@@ -159,9 +275,21 @@ export async function queryDbTable(params: {
   return data;
 }
 
-export function getDbDownloadUrl(): string {
-  const baseUrl = import.meta.env.VITE_API_BASE_URL || "";
-  return `${baseUrl}/api/admin/db/download`;
+export async function compactDatabase(): Promise<DbMaintenanceResponse> {
+  const { data } = await api.post("/api/admin/db/compact");
+  return data;
+}
+
+export async function deleteDay(hearingDate: string): Promise<DeleteDayResponse> {
+  const { data } = await api.delete(`/api/admin/days/${encodeURIComponent(hearingDate)}`);
+  return data;
+}
+
+export async function purgeOldDays(keepDays = 3): Promise<PurgeDaysResponse> {
+  const { data } = await api.post("/api/admin/days/purge", null, {
+    params: { keep_days: keepDays },
+  });
+  return data;
 }
 
 

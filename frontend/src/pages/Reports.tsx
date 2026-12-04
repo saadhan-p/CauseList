@@ -59,9 +59,9 @@ export function Reports({ selectedDate, onDateChange }: ReportsProps) {
       </div>
 
       {/* Tabs / Segmented switcher & Stats */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-xl">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
             <button
               onClick={() => setActiveTab("lawyers")}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeTab === "lawyers"
@@ -94,6 +94,7 @@ export function Reports({ selectedDate, onDateChange }: ReportsProps) {
             rowKey="lawyer_name"
             loading={loading}
             dataSource={lawyerData}
+            scroll={{ x: "max-content" }}
             pagination={{ pageSize: 12 }}
             expandable={{
               expandedRowRender: (item) => (
@@ -106,6 +107,7 @@ export function Reports({ selectedDate, onDateChange }: ReportsProps) {
                     pagination={false}
                     rowKey={(c) => `${c.case_number}_${c.source_message_id}`}
                     dataSource={item.cases}
+                    scroll={{ x: "max-content" }}
                     columns={[
                       {
                         title: "Case No.",
@@ -192,6 +194,7 @@ export function Reports({ selectedDate, onDateChange }: ReportsProps) {
             rowKey={(r) => `${r.district}_${r.court_hall}_${r.court_name}`}
             loading={loading}
             dataSource={hallData}
+            scroll={{ x: "max-content" }}
             pagination={{ pageSize: 12 }}
             expandable={{
               expandedRowRender: (item) => (
@@ -204,6 +207,7 @@ export function Reports({ selectedDate, onDateChange }: ReportsProps) {
                     pagination={false}
                     rowKey={(c) => `${c.case_number}_${c.source_message_id}`}
                     dataSource={item.cases}
+                    scroll={{ x: "max-content" }}
                     columns={[
                       {
                         title: "Case No.",

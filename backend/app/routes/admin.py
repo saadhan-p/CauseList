@@ -1,19 +1,112 @@
-from pathlib import Path
+import hmac
+import re
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse
-from app.db import DB_PATH, get_db_stats, query_table
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel
+from app.config import settings
+from app.db import (
+    delete_day_db,
+    get_db_stats,
+    list_audit_logs,
+    purge_days_older_than_db,
+    query_table,
+    run_db_maintenance,
+)
+from app.security import (
+    TOKEN_TTL_SECONDS,
+    create_admin_token,
+    get_client_ip,
+    get_login_lockout_state,
+    is_admin_authenticated,
+    record_login_failure,
+    record_login_success,
+    require_admin,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-@router.get("/db/stats")
+class AdminLoginRequest(BaseModel):
+    username: str = "admin"
+    password: str = ""
+
+
+def _format_wait(seconds: int) -> str:
+    mins, secs = divmod(max(1, seconds), 60)
+    if mins > 0 and secs > 0:
+        return f"{mins}m {secs}s"
+    if mins > 0:
+        return f"{mins} minute(s)"
+    return f"{secs} second(s)"
+
+
+@router.get("/auth/status")
+def auth_status(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+):
+    """Report whether admin auth is enabled, authenticated, or temporarily locked out."""
+    client_ip = get_client_ip(request)
+    is_locked, retry_after, remaining = get_login_lockout_state(client_ip)
+    return {
+        "auth_required": settings.admin_auth_enabled,
+        "authenticated": is_admin_authenticated(authorization=authorization, x_admin_key=x_admin_key),
+        "locked": is_locked,
+        "retry_after_seconds": retry_after,
+        "remaining_attempts": remaining,
+        "max_attempts": settings.admin_max_login_attempts,
+    }
+
+
+@router.post("/auth/login")
+def admin_login(payload: AdminLoginRequest, request: Request):
+    """Authenticate an administrator with brute-force lockout protection."""
+    client_ip = get_client_ip(request)
+    if settings.admin_auth_enabled:
+        is_locked, retry_after, _ = get_login_lockout_state(client_ip)
+        if is_locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Too many failed login attempts. Try again in {_format_wait(retry_after)}.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        expected_user = settings.admin_username.strip() or "admin"
+        user_ok = hmac.compare_digest(payload.username.strip(), expected_user)
+        pass_ok = hmac.compare_digest(payload.password, settings.admin_password.strip())
+        if not (user_ok and pass_ok):
+            locked_now, lock_secs, remaining = record_login_failure(client_ip, payload.username.strip())
+            if locked_now:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Too many failed login attempts. Try again in {_format_wait(lock_secs)}.",
+                    headers={"Retry-After": str(lock_secs)},
+                )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=(
+                    f"Invalid admin username or password. "
+                    f"{remaining} attempt(s) remaining before temporary lockout."
+                ),
+            )
+        record_login_success(client_ip, payload.username.strip() or expected_user)
+
+    return {
+        "access_token": create_admin_token(),
+        "token_type": "bearer",
+        "expires_in": TOKEN_TTL_SECONDS,
+    }
+
+
+@router.get("/db/stats", dependencies=[Depends(require_admin)])
 def db_stats():
-    """Returns database file details, table row counts, and date breakdowns."""
+    """Returns PostgreSQL engine details, table row counts, and date breakdowns."""
     return get_db_stats()
 
 
-@router.get("/db/table")
+@router.get("/db/table", dependencies=[Depends(require_admin)])
 def db_table_data(
     table_name: str = Query("causelist_records"),
     page: int = Query(1, ge=1),
@@ -34,13 +127,30 @@ def db_table_data(
     )
 
 
-@router.get("/db/download")
-def download_db():
-    """Download the raw SQLite database file for offline verification in SQLite tools."""
-    if not DB_PATH.exists():
-        raise HTTPException(status_code=404, detail="Database file not found.")
-    return FileResponse(
-        path=DB_PATH,
-        filename=DB_PATH.name,
-        media_type="application/x-sqlite3",
-    )
+@router.post("/db/compact", dependencies=[Depends(require_admin)])
+def compact_db():
+    """Runs PostgreSQL VACUUM (ANALYZE) to reclaim dead tuples and refresh planner stats."""
+    return run_db_maintenance()
+
+
+@router.delete("/days/{hearing_date}", dependencies=[Depends(require_admin)])
+def delete_day(hearing_date: str):
+    """Delete all stored cause list records and metadata for a single hearing date."""
+    if not _DATE_RE.match(hearing_date):
+        raise HTTPException(status_code=400, detail="hearing_date must be YYYY-MM-DD")
+    result = delete_day_db(hearing_date)
+    if result["deleted_records"] == 0 and not result["deleted_collection"]:
+        raise HTTPException(status_code=404, detail=f"No data found for {hearing_date}")
+    return result
+
+
+@router.post("/days/purge", dependencies=[Depends(require_admin)])
+def purge_old_days(keep_days: int = Query(3, ge=0, le=365)):
+    """Delete all stored hearing dates older than `keep_days` days."""
+    return purge_days_older_than_db(keep_days=keep_days)
+
+
+@router.get("/audit-logs", dependencies=[Depends(require_admin)])
+def get_audit_logs(limit: int = Query(50, ge=1, le=200)):
+    """Return persisted operational audit log entries."""
+    return list_audit_logs(limit=limit)

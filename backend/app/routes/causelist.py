@@ -1,28 +1,36 @@
 from pathlib import Path
 from typing import List, Optional
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+import uuid
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from app.config import settings
 from app.exporters.excel_exporter import export_records_to_excel
 from app.exporters.pdf_exporter import export_records_to_pdf
+from app.exporters.process_memo_exporter import (
+    generate_process_memo_pdf,
+    render_process_memo_preview_images,
+)
 from app.models import (
     CauseListRecord,
     DailySummaryResponse,
     ExportRequest,
     FetchCauseListRequest,
     FetchCauseListResponse,
+    FetchJobStatusResponse,
+    ProcessMemoBatchRequest,
 )
 from app.parser.excel_parser import parse_excel_causelist
 from app.parser.image_parser import extract_text_from_image
 from app.parser.normalizer import parse_text_causelist
 from app.parser.pdf_parser import parse_pdf_causelist
+from app.security import require_admin
 from app.services.causelist_service import causelist_service
 from app.services.search_service import filter_records
 
 router = APIRouter(prefix="/api", tags=["causelist"])
 
 
-@router.post("/causelist/fetch", response_model=FetchCauseListResponse)
+@router.post("/causelist/fetch", response_model=FetchCauseListResponse, dependencies=[Depends(require_admin)])
 async def fetch_causelist(payload: FetchCauseListRequest):
     return await causelist_service.fetch_for_date(
         hearing_date=payload.hearing_date,
@@ -31,7 +39,26 @@ async def fetch_causelist(payload: FetchCauseListRequest):
     )
 
 
-@router.post("/causelist/upload", response_model=FetchCauseListResponse)
+@router.post("/causelist/fetch/start", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
+async def start_fetch_causelist(payload: FetchCauseListRequest):
+    """Start a background cause list fetch job and return a job_id for progress polling."""
+    return causelist_service.start_fetch_job(
+        hearing_date=payload.hearing_date,
+        channel_ids=payload.channels,
+        use_demo_if_unconfigured=payload.use_demo_if_unconfigured,
+    )
+
+
+@router.get("/causelist/fetch/status/{job_id}", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
+def get_fetch_causelist_status(job_id: str):
+    """Get live progress and final result for a cause list fetch job."""
+    job = causelist_service.get_fetch_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Fetch job not found")
+    return job
+
+
+@router.post("/causelist/upload", response_model=FetchCauseListResponse, dependencies=[Depends(require_admin)])
 async def upload_causelist_file(
     hearing_date: str = Form(...),
     district: str = Form(""),
@@ -39,10 +66,18 @@ async def upload_causelist_file(
     file: UploadFile = File(...),
 ):
     """Manually upload a PDF, Excel, CSV, or image cause list for parsing."""
-    filename = file.filename or "uploaded_file"
+    raw_name = file.filename or "uploaded_file"
+    filename = Path(raw_name).name
     ext = Path(filename).suffix.lower()
-    tmp_path = settings.temp_dir / f"manual_{filename}"
     content = await file.read()
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds maximum allowed size of {settings.max_upload_mb} MB.",
+        )
+
+    tmp_path = settings.temp_dir / f"manual_{uuid.uuid4().hex[:8]}_{filename}"
     tmp_path.write_bytes(content)
 
     warnings: List[str] = []
@@ -105,7 +140,11 @@ def search_causelist(
     sort_by: Optional[str] = Query(None),
     sort_order: str = Query("asc"),
 ):
-    records = causelist_service.get_records(hearing_date)
+    records = causelist_service.get_records(
+        hearing_date,
+        district=district,
+        court_name=court_name,
+    )
     return filter_records(
         records=records,
         lawyer_name=lawyer_name,
@@ -178,4 +217,32 @@ def export_pdf(payload: ExportRequest):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="causelist_{payload.hearing_date}.pdf"'},
     )
+
+
+@router.post("/export/process-memo")
+def export_process_memo(payload: ProcessMemoBatchRequest):
+    """Generate filled Process Memo PDF pages for one or more individual cases."""
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="At least one case form item is required.")
+    pdf_bytes = generate_process_memo_pdf(payload.items)
+    safe_lawyer = "".join(c if c.isalnum() else "_" for c in (payload.lawyer_name or "lawyer")).strip("_") or "lawyer"
+    date_part = payload.hearing_date or "memo"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="process_memo_{safe_lawyer}_{date_part}.pdf"'},
+    )
+
+
+@router.post("/export/process-memo/preview")
+def preview_process_memo(payload: ProcessMemoBatchRequest):
+    """Render Process Memo PDF pages as PNG data URLs for cross-platform mobile & desktop preview."""
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="At least one case form item is required.")
+    total_pages, preview_pages = render_process_memo_preview_images(payload.items)
+    return {
+        "total_pages": total_pages,
+        "rendered_pages": len(preview_pages),
+        "preview_pages": preview_pages,
+    }
 

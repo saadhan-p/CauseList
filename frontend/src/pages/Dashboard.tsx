@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   DatePicker,
   Form,
   Input,
   Modal,
+  Popconfirm,
+  Progress,
   Select,
   Table,
   Upload,
@@ -12,10 +14,16 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import {
+  AlertTriangle,
   Calendar,
   Check,
+  CheckCircle2,
   Database,
+  ExternalLink,
   ListFilter,
+  Loader2,
+  Lock,
+  LogOut,
   Plus,
   RefreshCw,
   Send,
@@ -23,18 +31,30 @@ import {
   Table as TableIcon,
   Trash2,
   Upload as UploadIcon,
+  Wrench,
+  XCircle,
 } from "lucide-react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { DbVerificationViewer } from "../components/DbVerificationViewer";
 import {
+  buildCollectionDiagnostics,
+  diagnoseMessage,
+} from "../utils/collectionDiagnostics";
+import {
   addChannel,
+  clearAdminToken,
   deleteChannel,
-  fetchCauseList,
+  deleteDay,
+  getAdminAuthStatus,
   getChannels,
   getDistricts,
+  getFetchCauseListStatus,
   getStoredCollection,
   getStoredDates,
+  loginAdmin,
+  purgeOldDays,
+  startFetchCauseList,
   uploadCauseListFile,
 } from "../services/api";
 import type {
@@ -42,13 +62,14 @@ import type {
   ChannelConfig,
   ChannelResult,
   FetchCauseListResponse,
+  FetchJobStatusResponse,
 } from "../types/causelist";
 
 interface DashboardProps {
   selectedDate: string;
   onDateChange: (date: string) => void;
   latestFetch: FetchCauseListResponse | null;
-  onFetchComplete: (res: FetchCauseListResponse) => void;
+  onFetchComplete: (res: FetchCauseListResponse | null) => void;
 }
 
 export function Dashboard({
@@ -58,13 +79,32 @@ export function Dashboard({
   onFetchComplete,
 }: DashboardProps) {
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
   const [storedDates, setStoredDates] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "channels" | "upload" | "database">("overview");
+  const [keepDays, setKeepDays] = useState<number>(3);
+  const [fetchModalOpen, setFetchModalOpen] = useState(false);
+  const [fetchJob, setFetchJob] = useState<FetchJobStatusResponse | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [adminUsernameInput, setAdminUsernameInput] = useState("");
+  const [adminPasswordInput, setAdminPasswordInput] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+      }
+    };
+  }, []);
 
   const todayStr = dayjs().format("YYYY-MM-DD");
   const tomorrowStr = dayjs().add(1, "day").format("YYYY-MM-DD");
@@ -72,27 +112,77 @@ export function Dashboard({
     selectedDate === todayStr ? "today" : selectedDate === tomorrowStr ? "tomorrow" : "custom";
 
   useEffect(() => {
+    const qTab = searchParams.get("tab") as "overview" | "channels" | "upload" | "database" | null;
+    if (qTab && ["overview", "channels", "upload", "database"].includes(qTab)) {
+      setActiveTab(qTab);
+      return;
+    }
     if (location.state && (location.state as { tab?: "overview" | "channels" | "upload" | "database" }).tab) {
       setActiveTab((location.state as { tab: "overview" | "channels" | "upload" | "database" }).tab);
     }
-  }, [location.state]);
+  }, [location.state, searchParams]);
+
+  function switchTab(tab: "overview" | "channels" | "upload" | "database") {
+    setActiveTab(tab);
+    setSearchParams({ tab }, { replace: true });
+  }
 
   useEffect(() => {
-    void loadMetadata();
+    void checkAuth();
   }, []);
 
+  async function checkAuth() {
+    try {
+      const status = await getAdminAuthStatus();
+      setAuthRequired(status.auth_required);
+      setAuthenticated(status.authenticated);
+      if (!status.auth_required || status.authenticated) {
+        await loadMetadata();
+      }
+    } catch {
+      setAuthRequired(true);
+      setAuthenticated(false);
+    } finally {
+      setAuthChecked(true);
+    }
+  }
+
+  async function handleAdminLogin() {
+    if (!adminUsernameInput.trim() || !adminPasswordInput.trim()) {
+      message.warning("Enter both admin username and password.");
+      return;
+    }
+    setLoginLoading(true);
+    try {
+      await loginAdmin(adminUsernameInput.trim(), adminPasswordInput);
+      setAuthenticated(true);
+      setAdminPasswordInput("");
+      message.success("Signed in to Admin Operations");
+      await loadMetadata();
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || "Invalid admin username or password.");
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  function handleAdminLogout() {
+    clearAdminToken();
+    setAuthenticated(false);
+    message.info("Signed out of Admin Operations");
+  }
+
   useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated)) return;
     void loadStoredForDate(selectedDate);
-  }, [selectedDate]);
+  }, [selectedDate, authChecked, authRequired, authenticated]);
 
   async function loadStoredForDate(dateStr: string) {
     try {
       const existing = await getStoredCollection(dateStr);
-      if (existing) {
-        onFetchComplete(existing);
-      }
+      onFetchComplete(existing ?? null);
     } catch {
-      // ignore if none stored yet
+      onFetchComplete(null);
     }
   }
 
@@ -112,14 +202,133 @@ export function Dashboard({
   }
 
   async function handleFetch() {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+
+    setLoading(true);
+    setFetchModalOpen(true);
+    setFetchJob({
+      job_id: "",
+      hearing_date: selectedDate,
+      status: "running",
+      percent: 3,
+      stage: "Starting fetch job",
+      detail: `Connecting to backend for ${selectedDate}...`,
+      completed_items: 0,
+      total_items: 0,
+      records_found: 0,
+    });
+
+    try {
+      const initialJob = await startFetchCauseList(selectedDate);
+      setFetchJob(initialJob);
+
+      pollTimerRef.current = window.setInterval(async () => {
+        try {
+          const status = await getFetchCauseListStatus(initialJob.job_id);
+          setFetchJob(status);
+
+          if (status.status === "completed") {
+            if (pollTimerRef.current !== null) {
+              window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+            }
+            setLoading(false);
+            if (status.result) {
+              onFetchComplete(status.result);
+              await loadMetadata();
+              const hasWarnings =
+                !status.result.is_complete ||
+                status.result.warnings.length > 0 ||
+                (!status.result.is_demo_data &&
+                  status.result.total_channels_checked > 0 &&
+                  status.result.records_extracted === 0);
+
+              if (hasWarnings) {
+                message.warning(
+                  `Fetched ${status.result.records_extracted} cases for ${selectedDate}, but some cause lists had loading issues.`
+                );
+              } else {
+                message.success(
+                  `Successfully collected ${status.result.records_extracted} cases for ${selectedDate}`
+                );
+                window.setTimeout(() => {
+                  setFetchModalOpen(false);
+                }, 900);
+              }
+            } else {
+              window.setTimeout(() => {
+                setFetchModalOpen(false);
+              }, 900);
+            }
+          } else if (status.status === "failed") {
+            if (pollTimerRef.current !== null) {
+              window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+            }
+            setLoading(false);
+            message.error(`Failed to fetch cause lists: ${status.error || "Unknown error"}`);
+          }
+        } catch (pollErr: any) {
+          if (pollTimerRef.current !== null) {
+            window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          setLoading(false);
+          const detail = pollErr?.response?.data?.detail || pollErr?.message || "Lost connection while polling status";
+          setFetchJob((prev) =>
+            prev
+              ? { ...prev, status: "failed", stage: "Fetch interrupted", error: detail, detail }
+              : null
+          );
+          message.error(`Failed to fetch cause lists: ${detail}`);
+        }
+      }, 600);
+    } catch (err: any) {
+      setLoading(false);
+      const detail = err?.response?.data?.detail || err?.message || "Unknown error";
+      setFetchJob((prev) =>
+        prev ? { ...prev, status: "failed", stage: "Failed to start", error: detail, detail } : null
+      );
+      message.error(`Failed to fetch cause lists: ${detail}`);
+    }
+  }
+
+  async function handleDeleteDay(dateStr: string) {
     setLoading(true);
     try {
-      const res = await fetchCauseList(selectedDate);
-      onFetchComplete(res);
+      const res = await deleteDay(dateStr);
+      message.success(`Deleted ${res.deleted_records} records for ${dateStr}`);
+      if (dateStr === selectedDate) {
+        onFetchComplete(null);
+      }
       await loadMetadata();
-      message.success(`Successfully collected ${res.records_extracted} cases for ${selectedDate}`);
     } catch {
-      message.error("Failed to fetch cause lists from backend.");
+      message.error(`No saved data found or failed to delete ${dateStr}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePurgeOldDays() {
+    setLoading(true);
+    try {
+      const res = await purgeOldDays(keepDays);
+      if (res.deleted_dates.length === 0 && res.deleted_records === 0) {
+        message.info(`No days older than ${keepDays} days found (cutoff: ${res.cutoff_date})`);
+      } else {
+        message.success(
+          `Purged ${res.deleted_dates.length} old day(s) (${res.deleted_records} records) before ${res.cutoff_date}`
+        );
+        if (res.deleted_dates.includes(selectedDate)) {
+          onFetchComplete(null);
+        }
+        await loadMetadata();
+      }
+    } catch {
+      message.error("Failed to purge old days.");
     } finally {
       setLoading(false);
     }
@@ -188,6 +397,60 @@ export function Dashboard({
     }
   };
 
+  if (authChecked && authRequired && !authenticated) {
+    return (
+      <div className="max-w-md mx-auto mt-16 bg-white rounded-2xl border border-slate-200/80 p-7 shadow-xs space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <Lock size={18} />
+          </div>
+          <div>
+            <h1 className="text-base font-bold text-slate-900 m-0">
+              Admin Operations Sign-In
+            </h1>
+            <p className="text-xs text-slate-500 m-0 mt-0.5">
+              Enter your administrator password to manage feeds, fetch lists, or access PostgreSQL tools.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <Input
+            size="large"
+            placeholder="Admin username (admin)"
+            value={adminUsernameInput}
+            onChange={(e) => setAdminUsernameInput(e.target.value)}
+            onPressEnter={handleAdminLogin}
+            className="text-xs"
+          />
+          <Input.Password
+            size="large"
+            placeholder="Admin password"
+            value={adminPasswordInput}
+            onChange={(e) => setAdminPasswordInput(e.target.value)}
+            onPressEnter={handleAdminLogin}
+            className="text-xs"
+          />
+          <Button
+            type="primary"
+            block
+            loading={loginLoading}
+            onClick={handleAdminLogin}
+            className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+          >
+            Unlock Admin Dashboard
+          </Button>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 text-center">
+          <a href="/" className="text-xs text-slate-500 hover:text-slate-900 no-underline">
+            ← Go to Public Cause List
+          </a>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Page Title & Context Header */}
@@ -200,18 +463,27 @@ export function Dashboard({
             Manage Karnataka judiciary Telegram feeds, trigger automated scraping, upload raw documents, and monitor ingestion health.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link to="/">
+        <div className="flex items-center gap-2 flex-wrap">
+          {authRequired && (
+            <Button
+              icon={<LogOut size={14} />}
+              onClick={handleAdminLogout}
+              className="border-slate-200 text-slate-600 hover:text-rose-700 font-medium"
+            >
+              Sign Out
+            </Button>
+          )}
+          <a href="/" target="_blank" rel="noreferrer">
             <Button
               icon={<ListFilter size={14} />}
               className="border-slate-200 text-slate-700 hover:text-slate-900 font-medium"
             >
               Public Cause List
             </Button>
-          </Link>
+          </a>
           <Button
             icon={<TableIcon size={14} />}
-            onClick={() => setActiveTab("database")}
+            onClick={() => switchTab("database")}
             className={
               activeTab === "database"
                 ? "bg-slate-900 text-white hover:bg-slate-800"
@@ -239,7 +511,12 @@ export function Dashboard({
         </div>
       </div>
 
-      <ChannelStatusBanner data={latestFetch} />
+      <ChannelStatusBanner
+        data={latestFetch}
+        onRetryFetch={handleFetch}
+        onOpenUpload={() => switchTab("upload")}
+        onOpenChannels={() => switchTab("channels")}
+      />
 
       {/* Main Grid: Left Sub-Nav + Two Hero Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -251,7 +528,7 @@ export function Dashboard({
             </div>
             <nav className="space-y-1">
               <button
-                onClick={() => setActiveTab("overview")}
+                onClick={() => switchTab("overview")}
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "overview"
                     ? "bg-slate-100/90 text-slate-900 font-semibold"
                     : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -269,7 +546,7 @@ export function Dashboard({
               </button>
 
               <button
-                onClick={() => setActiveTab("channels")}
+                onClick={() => switchTab("channels")}
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "channels"
                     ? "bg-slate-100/90 text-slate-900 font-semibold"
                     : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -285,7 +562,7 @@ export function Dashboard({
               </button>
 
               <button
-                onClick={() => setActiveTab("upload")}
+                onClick={() => switchTab("upload")}
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "upload"
                     ? "bg-slate-100/90 text-slate-900 font-semibold"
                     : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -298,7 +575,7 @@ export function Dashboard({
               </button>
 
               <button
-                onClick={() => setActiveTab("database")}
+                onClick={() => switchTab("database")}
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "database"
                     ? "bg-slate-100/90 text-slate-900 font-semibold"
                     : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -309,30 +586,89 @@ export function Dashboard({
                   <span>Database Viewer</span>
                 </div>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/60">
-                  SQLite
+                  Postgres
                 </span>
               </button>
             </nav>
 
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 pt-5 pb-2">
-              SAVED ARCHIVES
+            <div className="flex items-center justify-between px-3 pt-5 pb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                SAVED ARCHIVES
+              </span>
+              {storedDates.length > 0 && (
+                <Popconfirm
+                  title={`Delete all days older than ${keepDays} days?`}
+                  description={
+                    <div className="space-y-2 pt-1">
+                      <div className="text-xs text-slate-500">
+                        Removes collections & cases older than the selected retention window.
+                      </div>
+                      <Select
+                        size="small"
+                        value={keepDays}
+                        onChange={setKeepDays}
+                        className="w-full"
+                        options={[
+                          { label: "Keep last 3 days", value: 3 },
+                          { label: "Keep last 7 days", value: 7 },
+                          { label: "Keep last 14 days", value: 14 },
+                          { label: "Keep last 30 days", value: 30 },
+                        ]}
+                      />
+                    </div>
+                  }
+                  onConfirm={handlePurgeOldDays}
+                  okText="Purge Old Days"
+                  okButtonProps={{ danger: true }}
+                >
+                  <button
+                    className="text-[10px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-1.5 py-0.5 rounded transition-colors"
+                    title="Delete days older than retention window"
+                  >
+                    Purge &gt;{keepDays}d
+                  </button>
+                </Popconfirm>
+              )}
             </div>
             <div className="px-3 pb-2 flex flex-col gap-1 max-h-48 overflow-y-auto">
               {storedDates.length === 0 ? (
                 <span className="text-xs text-slate-400 italic">No saved dates yet</span>
               ) : (
                 storedDates.map((d) => (
-                  <button
+                  <div
                     key={d}
-                    onClick={() => onDateChange(d)}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${d === selectedDate
+                    className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${d === selectedDate
                         ? "bg-slate-900 text-white font-medium"
                         : "text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    <span>{d}</span>
-                    {d === selectedDate && <Check size={12} />}
-                  </button>
+                    <button
+                      onClick={() => onDateChange(d)}
+                      className="flex-1 flex items-center gap-1.5 text-left bg-transparent border-0 p-0 cursor-pointer text-inherit font-inherit"
+                    >
+                      <span>{d}</span>
+                      {d === selectedDate && <Check size={12} />}
+                    </button>
+                    <Popconfirm
+                      title={`Delete ${d}?`}
+                      description="This permanently removes all cause list cases and runs for this date."
+                      onConfirm={() => handleDeleteDay(d)}
+                      okText="Delete Day"
+                      okButtonProps={{ danger: true }}
+                    >
+                      <button
+                        onClick={(e) => e.stopPropagation()}
+                        title={`Delete ${d}`}
+                        className={`p-0.5 rounded transition-colors bg-transparent border-0 cursor-pointer ${
+                          d === selectedDate
+                            ? "text-slate-300 hover:text-rose-300"
+                            : "text-slate-400 opacity-0 group-hover:opacity-100 hover:text-rose-600"
+                        }`}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </Popconfirm>
+                  </div>
                 ))
               )}
             </div>
@@ -495,7 +831,7 @@ export function Dashboard({
                   <Plus size={13} /> Add channel
                 </button>
                 <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <ShieldCheck size={13} className="text-emerald-600" /> Encrypted SQLite
+                  <ShieldCheck size={13} className="text-emerald-600" /> PostgreSQL ORM
                 </span>
               </div>
             </div>
@@ -616,6 +952,7 @@ export function Dashboard({
                     try {
                       const res = await uploadCauseListFile(selectedDate, file as File);
                       onFetchComplete(res);
+                      await loadMetadata();
                       message.success("File parsed and indexed into cause list");
                       onSuccess?.(res);
                     } catch (err) {
@@ -626,6 +963,24 @@ export function Dashboard({
                 >
                   <Button icon={<UploadIcon size={14} />}>Upload Document (PDF / Excel)</Button>
                 </Upload>
+
+                {storedDates.includes(selectedDate) && (
+                  <Popconfirm
+                    title={`Delete all data for ${selectedDate}?`}
+                    description="All parsed cases and collection metadata for this hearing date will be removed from PostgreSQL."
+                    onConfirm={() => handleDeleteDay(selectedDate)}
+                    okText="Delete Day"
+                    okButtonProps={{ danger: true }}
+                  >
+                    <Button
+                      danger
+                      icon={<Trash2 size={14} />}
+                      loading={loading}
+                    >
+                      Delete Day
+                    </Button>
+                  </Popconfirm>
+                )}
               </div>
 
               <span className="text-xs text-slate-400">
@@ -833,6 +1188,208 @@ export function Dashboard({
           </Form.Item>
         </Form>
       </Modal>
+
+      {/* Modal: Live Fetch Progress & Diagnostics Popup */}
+      {(() => {
+        const fetchDiagnostics =
+          fetchJob?.status === "completed" && fetchJob.result
+            ? buildCollectionDiagnostics(fetchJob.result)
+            : fetchJob?.status === "failed"
+            ? [
+                diagnoseMessage(
+                  fetchJob.error || fetchJob.detail || "Unknown fetch error",
+                  "fetch_failed"
+                ),
+              ]
+            : [];
+        const hasIssues = fetchDiagnostics.length > 0;
+
+        return (
+          <Modal
+            open={fetchModalOpen}
+            closable={fetchJob?.status !== "running"}
+            maskClosable={fetchJob?.status !== "running"}
+            onCancel={() => {
+              if (fetchJob?.status !== "running") {
+                setFetchModalOpen(false);
+              }
+            }}
+            footer={
+              fetchJob?.status === "failed" || fetchJob?.status === "completed" ? (
+                <div className="flex items-center justify-end gap-2">
+                  {hasIssues && (
+                    <>
+                      <Button
+                        icon={<UploadIcon size={13} />}
+                        onClick={() => {
+                          setFetchModalOpen(false);
+                          setActiveTab("upload");
+                        }}
+                      >
+                        Manual Upload
+                      </Button>
+                      <Button
+                        icon={<RefreshCw size={13} />}
+                        onClick={handleFetch}
+                      >
+                        Retry Fetch
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    type="primary"
+                    onClick={() => setFetchModalOpen(false)}
+                    className="bg-slate-900"
+                  >
+                    {hasIssues ? "Dismiss" : "Done"}
+                  </Button>
+                </div>
+              ) : null
+            }
+            centered
+            width={hasIssues ? 620 : 480}
+            title={
+              <div className="flex items-center gap-2.5 pb-1">
+                {fetchJob?.status === "completed" && !hasIssues ? (
+                  <CheckCircle2 size={18} className="text-emerald-600" />
+                ) : fetchJob?.status === "completed" && hasIssues ? (
+                  <AlertTriangle size={18} className="text-amber-600" />
+                ) : fetchJob?.status === "failed" ? (
+                  <XCircle size={18} className="text-rose-600" />
+                ) : (
+                  <Loader2 size={18} className="text-slate-800 animate-spin" />
+                )}
+                <span className="font-bold text-sm text-slate-900">
+                  {fetchJob?.status === "completed" && !hasIssues
+                    ? `Collection Complete — ${selectedDate}`
+                    : fetchJob?.status === "completed" && hasIssues
+                    ? `Completed with Alerts — ${selectedDate}`
+                    : fetchJob?.status === "failed"
+                    ? `Collection Failed — ${selectedDate}`
+                    : `Fetching Cause Lists — ${selectedDate}`}
+                </span>
+              </div>
+            }
+          >
+            <div className="space-y-4 pt-2">
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">
+                    {fetchJob?.stage || "Initializing..."}
+                  </span>
+                  <span className="font-mono font-bold text-slate-700">
+                    {fetchJob?.percent ?? 0}%
+                  </span>
+                </div>
+
+                <Progress
+                  percent={fetchJob?.percent ?? 0}
+                  showInfo={false}
+                  status={
+                    fetchJob?.status === "failed"
+                      ? "exception"
+                      : fetchJob?.status === "completed"
+                      ? "success"
+                      : "active"
+                  }
+                  strokeColor={
+                    fetchJob?.status === "failed"
+                      ? "#e11d48"
+                      : fetchJob?.status === "completed" && hasIssues
+                      ? "#d97706"
+                      : fetchJob?.status === "completed"
+                      ? "#10b981"
+                      : "#0f172a"
+                  }
+                />
+
+                <div className="text-xs text-slate-500 min-h-[18px]">
+                  {fetchJob?.detail || "Preparing pipeline..."}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-center">
+                <div className="bg-white border border-slate-200/80 rounded-xl p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Feeds / Halls Processed
+                  </div>
+                  <div className="text-base font-bold text-slate-900 mt-0.5 font-mono">
+                    {fetchJob && fetchJob.total_items > 0
+                      ? `${fetchJob.completed_items} / ${fetchJob.total_items}`
+                      : fetchJob?.completed_items ?? 0}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200/80 rounded-xl p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Cases Extracted
+                  </div>
+                  <div className="text-base font-bold text-blue-600 mt-0.5 font-mono">
+                    {(fetchJob?.records_found ?? 0).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              {hasIssues && (
+                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 space-y-2.5 max-h-72 overflow-y-auto">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                    <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+                    <span>
+                      {fetchDiagnostics.length} cause list(s) had issues — How to fix:
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {fetchDiagnostics.map((d) => (
+                      <div
+                        key={d.id}
+                        className="bg-white border border-slate-200/80 rounded-lg p-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <Wrench
+                              size={12}
+                              className={
+                                d.severity === "error" ? "text-rose-600" : "text-amber-600"
+                              }
+                            />
+                            {d.title}
+                          </span>
+                          {d.url && (
+                            <a
+                              href={d.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline"
+                            >
+                              Open Link <ExternalLink size={11} />
+                            </a>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono break-all">
+                          {d.rawMessage}
+                        </div>
+                        <div className="text-[11px] text-slate-700">
+                          <span className="font-semibold">Why:</span> {d.cause}
+                        </div>
+                        <ul className="m-0 pl-4 text-[11px] text-slate-700 space-y-0.5 list-disc">
+                          {d.fixSteps.map((step, idx) => (
+                            <li key={idx}>{step}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {fetchJob?.status === "running" && (
+                <div className="text-[11px] text-slate-400 text-center">
+                  Fetching live Telegram channels and court-hall links. Please keep this window open.
+                </div>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

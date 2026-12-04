@@ -37,7 +37,6 @@ def export_records_to_pdf(
         "Petitioner vs Respondent",
         "Advocate",
         "Stage",
-        "Source",
     ]]
 
     cell_style = styles["BodyText"]
@@ -54,10 +53,9 @@ def export_records_to_pdf(
             Paragraph(parties or "-", cell_style),
             Paragraph(rec.lawyer_name or "-", cell_style),
             Paragraph(rec.case_stage or "-", cell_style),
-            Paragraph(f"{rec.telegram_channel} (#{rec.source_message_id})", cell_style),
         ])
 
-    col_widths = [95, 70, 145, 195, 110, 75, 100]
+    col_widths = [95, 75, 165, 225, 135, 95]
     table = Table(table_data, colWidths=col_widths, repeatRows=1)
     table.setStyle(
         TableStyle([

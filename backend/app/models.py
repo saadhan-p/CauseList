@@ -82,6 +82,20 @@ class FetchCauseListResponse(BaseModel):
     warnings: List[str] = Field(default_factory=list)
 
 
+class FetchJobStatusResponse(BaseModel):
+    job_id: str
+    hearing_date: str
+    status: str
+    percent: int = 0
+    stage: str = "Initializing..."
+    detail: str = ""
+    completed_items: int = 0
+    total_items: int = 0
+    records_found: int = 0
+    result: Optional[FetchCauseListResponse] = None
+    error: Optional[str] = None
+
+
 class DailySummaryResponse(BaseModel):
     hearing_date: str
     is_complete: bool
@@ -125,4 +139,24 @@ class CourtHallReportItem(BaseModel):
     total_cases: int
     lawyers: List[str]
     cases: List[CauseListRecord]
+
+
+class ProcessMemoItem(BaseModel):
+    court_hall_number: str = ""
+    case_prefix: str = "CC"
+    case_number_part: str = ""
+    case_year: str = ""
+    petitioner: str = ""
+    respondent: str = ""
+    process_type: str = "SUMMONS"
+    process_fee: str = "₹2"
+    party_witness: str = ""
+    memo_date: str = ""
+
+
+class ProcessMemoBatchRequest(BaseModel):
+    lawyer_name: str = ""
+    hearing_date: str = ""
+    items: List[ProcessMemoItem]
+
 

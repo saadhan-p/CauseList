@@ -1,5 +1,5 @@
-import { Modal, Tag } from "antd";
-import { AlertCircle, Calendar, MapPin, User, Scale, FileText } from "lucide-react";
+import { Modal } from "antd";
+import { AlertCircle, Calendar, MapPin, User, Scale } from "lucide-react";
 import type { CauseListRecord } from "../types/causelist";
 
 interface Props {
@@ -102,43 +102,6 @@ export function CaseDetailModal({ record, onClose }: Props) {
             <div className="font-semibold text-slate-900 text-sm">
               {record.judge_name || "Hon'ble Court"}
             </div>
-          </div>
-        </div>
-
-        {/* Telegram Sources */}
-        <div className="border border-slate-200/80 rounded-xl p-3.5 space-y-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <FileText size={13} /> Extraction Provenance
-            </span>
-            <span className="text-slate-400 font-normal">
-              {record.source_references.length} source reference(s)
-            </span>
-          </div>
-
-          <div className="space-y-1.5 pt-1">
-            {record.source_references && record.source_references.length > 0 ? (
-              record.source_references.map((ref, idx) => (
-                <div
-                  key={idx}
-                  className="bg-slate-50/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-xs border border-slate-100"
-                >
-                  <span className="font-medium text-slate-700">{ref.telegram_channel}</span>
-                  <div className="flex items-center gap-2 text-slate-500">
-                    {ref.file_name && (
-                      <span className="text-[11px] text-slate-400 truncate max-w-[180px]">
-                        {ref.file_name}
-                      </span>
-                    )}
-                    <Tag className="m-0 text-[10px]">Msg #{ref.source_message_id}</Tag>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="text-xs text-slate-500">
-                Channel: <span className="font-medium text-slate-700">{record.telegram_channel}</span> (Msg #{record.source_message_id})
-              </div>
-            )}
           </div>
         </div>
       </div>

@@ -3,7 +3,9 @@ import {
   Button,
   DatePicker,
   Input,
+  Pagination,
   Select,
+  Spin,
   Table,
   message,
 } from "antd";
@@ -12,10 +14,9 @@ import {
   ChevronRight,
   ListFilter,
   Search,
-  ShieldCheck,
   X,
 } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { LawyerCauseListModal } from "../components/LawyerCauseListModal";
@@ -29,13 +30,13 @@ interface CauseListProps {
 }
 
 export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseListProps) {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [records, setRecords] = useState<CauseListRecord[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedCase, setSelectedCase] = useState<CauseListRecord | null>(null);
   const [makeListModalOpen, setMakeListModalOpen] = useState(false);
+  const [mobilePage, setMobilePage] = useState(1);
 
   const availableLawyers = useMemo(() => {
     const set = new Set<string>();
@@ -78,6 +79,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         query: query || undefined,
       });
       setRecords(data);
+      setMobilePage(1);
     } catch {
       message.error("Failed to search cause list records");
     } finally {
@@ -109,29 +111,22 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             Search, filter, and review indexed court cases across Karnataka judicial halls.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           <Button
             type="primary"
             icon={<ListFilter size={14} />}
             onClick={() => setMakeListModalOpen(true)}
-            className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold h-[32px] px-3.5 flex items-center gap-1.5"
+            className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold h-[36px] sm:h-[32px] px-3.5 flex items-center justify-center gap-1.5"
           >
             Make List
-          </Button>
-          <Button
-            icon={<ShieldCheck size={14} className="text-slate-600" />}
-            onClick={() => navigate("/admin")}
-            className="text-xs font-medium border-slate-200 h-[32px]"
-          >
-            Admin Ingestion
           </Button>
         </div>
       </div>
 
-      <ChannelStatusBanner data={latestFetch} />
+      <ChannelStatusBanner data={latestFetch} publicMode />
 
       {/* Modern Filter Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-xs space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div>
             <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
@@ -224,15 +219,15 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         </div>
 
         {/* Global Keyword Search */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+        <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <Input
             prefix={<Search size={14} className="text-slate-400 mr-1" />}
-            placeholder="Search by case number, petitioner, respondent, or judge name..."
+            placeholder="Search by case number, petitioner, respondent, or judge..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onPressEnter={runSearch}
             allowClear
-            className="max-w-md text-xs"
+            className="w-full sm:max-w-md text-xs"
           />
 
           <span className="text-xs text-slate-400">
@@ -241,8 +236,95 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         </div>
       </div>
 
-      {/* Cases Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+      {/* Cases Roster: Mobile Cards (< md) + Desktop Table (>= md) */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-xs">
+        <div className="md:hidden">
+          {loading ? (
+            <div className="py-12 flex items-center justify-center">
+              <Spin />
+            </div>
+          ) : records.length === 0 ? (
+            <div className="py-10 text-center space-y-3">
+              <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                <Search size={18} />
+              </div>
+              <div className="text-sm font-semibold text-slate-800">No cause list cases found</div>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                No records match your active search or filters for{" "}
+                <span className="font-semibold text-slate-700">{selectedDate}</span>.
+              </p>
+              {hasFilters && (
+                <Button size="small" onClick={handleReset}>
+                  Clear Filters
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {records.slice((mobilePage - 1) * 15, mobilePage * 15).map((rec, idx) => (
+                <button
+                  key={`${rec.case_number}_${rec.court_hall}_${idx}`}
+                  type="button"
+                  onClick={() => setSelectedCase(rec)}
+                  className="w-full text-left rounded-xl border border-slate-200/80 bg-slate-50/40 hover:bg-slate-50 p-3 space-y-1.5 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-bold text-xs text-slate-900 truncate">
+                        {rec.case_number || "Unnumbered"}
+                      </span>
+                      {rec.needs_verification && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                          title="Verification Required"
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {rec.court_hall && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-200/70 text-slate-800">
+                          {rec.court_hall}
+                        </span>
+                      )}
+                      {rec.case_stage && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                          {rec.case_stage}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-slate-800 font-medium leading-snug">
+                    {rec.petitioner || "-"} <span className="text-slate-400 font-normal">vs</span>{" "}
+                    {rec.respondent || "-"}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 pt-0.5">
+                    <span className="truncate font-medium text-slate-700">
+                      {rec.lawyer_name || "Advocate not listed"}
+                    </span>
+                    <ChevronRight size={13} className="text-slate-400 shrink-0" />
+                  </div>
+                </button>
+              ))}
+
+              {records.length > 15 && (
+                <div className="pt-2 flex justify-center">
+                  <Pagination
+                    simple
+                    size="small"
+                    current={mobilePage}
+                    pageSize={15}
+                    total={records.length}
+                    onChange={(p) => setMobilePage(p)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block">
         <Table
           rowKey={(r) => `${r.case_number}_${r.court_hall}_${r.source_message_id}`}
           loading={loading}
@@ -257,24 +339,15 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   No records match your active search or filters for{" "}
                   <span className="font-semibold text-slate-700">{selectedDate}</span>.
-                  If today's cause lists haven't been fetched yet, you can trigger data collection from the Admin Operations dashboard.
+                  Try selecting another hearing date or clearing your active search filters.
                 </p>
-                <div className="pt-2 flex items-center justify-center gap-2">
-                  {hasFilters && (
+                {hasFilters && (
+                  <div className="pt-2 flex items-center justify-center gap-2">
                     <Button size="small" onClick={handleReset}>
                       Clear Filters
                     </Button>
-                  )}
-                  <Button
-                    type="primary"
-                    size="small"
-                    icon={<ShieldCheck size={13} />}
-                    onClick={() => navigate("/admin")}
-                    className="bg-slate-900 text-white hover:bg-slate-800"
-                  >
-                    Open Admin Ingestion
-                  </Button>
-                </div>
+                  </div>
+                )}
               </div>
             ),
           }}
@@ -367,24 +440,18 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
                 ),
             },
             {
-              title: "Source",
+              title: "",
               align: "right",
-              render: (_, rec) => (
-                <div className="flex items-center justify-end gap-1.5 text-xs text-slate-500">
-                  <span className="truncate max-w-[120px] text-[11px] text-slate-600">
-                    {rec.telegram_channel}
-                  </span>
-                  {rec.source_references && rec.source_references.length > 1 && (
-                    <span className="text-[10px] px-1 rounded bg-purple-50 text-purple-700 border border-purple-200">
-                      +{rec.source_references.length - 1}
-                    </span>
-                  )}
-                  <ChevronRight size={13} className="text-slate-300 group-hover:text-slate-600 transition-colors" />
+              width: 44,
+              render: () => (
+                <div className="flex items-center justify-end text-xs text-slate-400">
+                  <ChevronRight size={14} className="text-slate-300 group-hover:text-slate-600 transition-colors" />
                 </div>
               ),
             },
           ]}
         />
+        </div>
       </div>
 
       <CaseDetailModal record={selectedCase} onClose={() => setSelectedCase(null)} />
