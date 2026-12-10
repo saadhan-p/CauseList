@@ -196,6 +196,7 @@ def save_collection(
             existing_by_fp[fp] = row
 
         seen_fps: set[str] = set()
+        to_insert: List[Dict[str, Any]] = []
         for r in response.records:
             base_fp = compute_record_fingerprint(r, response.hearing_date)
             fp = base_fp
@@ -224,26 +225,29 @@ def save_collection(
                 existing_row.needs_verification = int(r.needs_verification)
                 existing_row.verification_reason = r.verification_reason
             else:
-                session.add(
-                    CauseListRecordModel(
-                        hearing_date=response.hearing_date,
-                        record_fingerprint=fp,
-                        district=r.district,
-                        court_name=r.court_name,
-                        court_hall=r.court_hall,
-                        judge_name=r.judge_name,
-                        case_number=r.case_number,
-                        petitioner=r.petitioner,
-                        respondent=r.respondent,
-                        lawyer_name=r.lawyer_name,
-                        case_stage=r.case_stage,
-                        telegram_channel=r.telegram_channel,
-                        source_message_id=r.source_message_id,
-                        source_references_json=refs_json,
-                        needs_verification=int(r.needs_verification),
-                        verification_reason=r.verification_reason,
-                    )
+                to_insert.append(
+                    {
+                        "hearing_date": response.hearing_date,
+                        "record_fingerprint": fp,
+                        "district": r.district,
+                        "court_name": r.court_name,
+                        "court_hall": r.court_hall,
+                        "judge_name": r.judge_name,
+                        "case_number": r.case_number,
+                        "petitioner": r.petitioner,
+                        "respondent": r.respondent,
+                        "lawyer_name": r.lawyer_name,
+                        "case_stage": r.case_stage,
+                        "telegram_channel": r.telegram_channel,
+                        "source_message_id": r.source_message_id,
+                        "source_references_json": refs_json,
+                        "needs_verification": int(r.needs_verification),
+                        "verification_reason": r.verification_reason,
+                    }
                 )
+
+        if to_insert:
+            session.bulk_insert_mappings(CauseListRecordModel, to_insert)
 
         stale_ids = [row.id for fp, row in existing_by_fp.items() if fp not in seen_fps]
         if stale_ids:

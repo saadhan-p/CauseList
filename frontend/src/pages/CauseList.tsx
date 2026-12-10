@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   DatePicker,
@@ -20,7 +20,12 @@ import { useSearchParams } from "react-router-dom";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { LawyerCauseListModal } from "../components/LawyerCauseListModal";
-import { getDistricts, getEcourtsComplexes, searchCauseList } from "../services/api";
+import {
+  getDistricts,
+  getEcourtsComplexes,
+  getStoredDates,
+  searchCauseList,
+} from "../services/api";
 import type {
   CauseListRecord,
   EcourtsComplexInfo,
@@ -39,7 +44,9 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const [districts, setDistricts] = useState<string[]>([]);
   const [complexes, setComplexes] = useState<EcourtsComplexInfo[]>([]);
   const [extraCourtNames, setExtraCourtNames] = useState<string[]>([]);
+  const [storedDates, setStoredDates] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const autoSelectedDateRef = useRef(false);
   const [selectedCase, setSelectedCase] = useState<CauseListRecord | null>(null);
   const [makeListModalOpen, setMakeListModalOpen] = useState(false);
   const [mobilePage, setMobilePage] = useState(1);
@@ -93,7 +100,21 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   useEffect(() => {
     void getDistricts().then(setDistricts).catch(() => { });
     void getEcourtsComplexes().then(setComplexes).catch(() => { });
+    void getStoredDates().then(setStoredDates).catch(() => { });
   }, []);
+
+  useEffect(() => {
+    if (
+      !autoSelectedDateRef.current &&
+      storedDates.length > 0 &&
+      !storedDates.includes(selectedDate) &&
+      records.length === 0 &&
+      !loading
+    ) {
+      autoSelectedDateRef.current = true;
+      onDateChange(storedDates[0]);
+    }
+  }, [storedDates, selectedDate, records.length, loading, onDateChange]);
 
   useEffect(() => {
     void runSearch();
@@ -200,9 +221,35 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             <DatePicker
               className="w-full text-xs"
               value={dayjs(selectedDate)}
-              onChange={(d) => d && onDateChange(d.format("YYYY-MM-DD"))}
+              onChange={(d) => {
+                if (d) {
+                  autoSelectedDateRef.current = true;
+                  onDateChange(d.format("YYYY-MM-DD"));
+                }
+              }}
               allowClear={false}
             />
+            {storedDates.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {storedDates.slice(0, 4).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => {
+                      autoSelectedDateRef.current = true;
+                      onDateChange(d);
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                      selectedDate === d
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
