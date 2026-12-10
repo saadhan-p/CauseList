@@ -14,15 +14,16 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import {
+  Activity,
   AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
   Database,
   ExternalLink,
+  Globe,
   ListFilter,
   Loader2,
-  Lock,
   LogOut,
   Plus,
   RefreshCw,
@@ -37,23 +38,33 @@ import {
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { DbVerificationViewer } from "../components/DbVerificationViewer";
+import { EasyCourtsLogo } from "../components/EasyCourtsLogo";
+import { EcourtsSyncPanel } from "../components/EcourtsSyncPanel";
+import { ErrorsDiagnosticsViewer } from "../components/ErrorsDiagnosticsViewer";
+import { TrafficAnalyticsViewer } from "../components/TrafficAnalyticsViewer";
 import {
   buildCollectionDiagnostics,
   diagnoseMessage,
 } from "../utils/collectionDiagnostics";
 import {
   addChannel,
-  clearAdminToken,
   deleteChannel,
   deleteDay,
   getAdminAuthStatus,
   getChannels,
   getDistricts,
+  getEcourtsCachedDates,
+  getEcourtsComplexes,
+  getEcourtsSyncBoards,
   getFetchCauseListStatus,
   getStoredCollection,
   getStoredDates,
+  importEcourtsCachedDate,
   loginAdmin,
+  logoutAdmin,
   purgeOldDays,
+  retryFailedEcourtsBoards,
+  retrySingleEcourtsBoard,
   startFetchCauseList,
   uploadCauseListFile,
 } from "../services/api";
@@ -61,6 +72,9 @@ import type {
   ChannelAccessType,
   ChannelConfig,
   ChannelResult,
+  CollectionSource,
+  EcourtsCachedDate,
+  EcourtsComplexInfo,
   FetchCauseListResponse,
   FetchJobStatusResponse,
 } from "../types/causelist";
@@ -84,8 +98,17 @@ export function Dashboard({
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
   const [storedDates, setStoredDates] = useState<string[]>([]);
+  const [ecourtsComplexes, setEcourtsComplexes] = useState<EcourtsComplexInfo[]>([]);
+  const [ecourtsCachedDates, setEcourtsCachedDates] = useState<EcourtsCachedDate[]>([]);
+  const [collectionSource, setCollectionSource] = useState<CollectionSource>("auto");
+  const [complexKey, setComplexKey] = useState<string>("all");
+  const [fullScan, setFullScan] = useState<boolean>(false);
+  const [resumeCheckpoints, setResumeCheckpoints] = useState<boolean>(true);
+  const [syncRefreshTick, setSyncRefreshTick] = useState<number>(0);
+  const [failedBoardsCount, setFailedBoardsCount] = useState<number>(0);
+  const [importingCached, setImportingCached] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "channels" | "upload" | "database">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "errors" | "database" | "traffic">("overview");
   const [keepDays, setKeepDays] = useState<number>(3);
   const [fetchModalOpen, setFetchModalOpen] = useState(false);
   const [fetchJob, setFetchJob] = useState<FetchJobStatusResponse | null>(null);
@@ -112,17 +135,20 @@ export function Dashboard({
     selectedDate === todayStr ? "today" : selectedDate === tomorrowStr ? "tomorrow" : "custom";
 
   useEffect(() => {
-    const qTab = searchParams.get("tab") as "overview" | "channels" | "upload" | "database" | null;
-    if (qTab && ["overview", "channels", "upload", "database"].includes(qTab)) {
+    const qTab = searchParams.get("tab") as "overview" | "errors" | "database" | "traffic" | null;
+    if (qTab && ["overview", "errors", "database", "traffic"].includes(qTab)) {
       setActiveTab(qTab);
       return;
     }
-    if (location.state && (location.state as { tab?: "overview" | "channels" | "upload" | "database" }).tab) {
-      setActiveTab((location.state as { tab: "overview" | "channels" | "upload" | "database" }).tab);
+    if (location.state && (location.state as { tab?: "overview" | "errors" | "database" | "traffic" }).tab) {
+      const sTab = (location.state as { tab: "overview" | "errors" | "database" | "traffic" }).tab;
+      if (["overview", "errors", "database", "traffic"].includes(sTab)) {
+        setActiveTab(sTab);
+      }
     }
   }, [location.state, searchParams]);
 
-  function switchTab(tab: "overview" | "channels" | "upload" | "database") {
+  function switchTab(tab: "overview" | "errors" | "database" | "traffic") {
     setActiveTab(tab);
     setSearchParams({ tab }, { replace: true });
   }
@@ -167,15 +193,18 @@ export function Dashboard({
   }
 
   function handleAdminLogout() {
-    clearAdminToken();
+    void logoutAdmin();
     setAuthenticated(false);
-    message.info("Signed out of Admin Operations");
+    message.info("Signed out of EasyCourts Admin Operations");
   }
 
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     void loadStoredForDate(selectedDate);
-  }, [selectedDate, authChecked, authRequired, authenticated]);
+    void getEcourtsSyncBoards(selectedDate)
+      .then((res) => setFailedBoardsCount(res.failed || 0))
+      .catch(() => setFailedBoardsCount(0));
+  }, [selectedDate, authChecked, authRequired, authenticated, syncRefreshTick]);
 
   async function loadStoredForDate(dateStr: string) {
     try {
@@ -188,20 +217,41 @@ export function Dashboard({
 
   async function loadMetadata() {
     try {
-      const [ch, dist, dates] = await Promise.all([
+      const [ch, dist, dates, complexes, cachedDates] = await Promise.all([
         getChannels(),
         getDistricts(),
         getStoredDates(),
+        getEcourtsComplexes().catch(() => []),
+        getEcourtsCachedDates().catch(() => []),
       ]);
       setChannels(ch);
       setDistricts(dist);
       setStoredDates(dates);
+      setEcourtsComplexes(complexes);
+      setEcourtsCachedDates(cachedDates);
     } catch {
       message.error("Failed to load channel feeds or districts.");
     }
   }
 
-  async function handleFetch() {
+  async function handleImportCachedEcourts(dateStr: string) {
+    setImportingCached(true);
+    try {
+      const res = await importEcourtsCachedDate(dateStr, complexKey);
+      onDateChange(dateStr);
+      onFetchComplete(res);
+      await loadMetadata();
+      message.success(`Loaded ${res.records_extracted} cached eCourts cases for ${dateStr}`);
+    } catch {
+      message.error(`Failed to import cached eCourts data for ${dateStr}`);
+    } finally {
+      setImportingCached(false);
+    }
+  }
+
+  async function _runTrackedFetchJob(
+    starter: () => Promise<FetchJobStatusResponse>
+  ) {
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -222,7 +272,7 @@ export function Dashboard({
     });
 
     try {
-      const initialJob = await startFetchCauseList(selectedDate);
+      const initialJob = await starter();
       setFetchJob(initialJob);
 
       pollTimerRef.current = window.setInterval(async () => {
@@ -236,6 +286,7 @@ export function Dashboard({
               pollTimerRef.current = null;
             }
             setLoading(false);
+            setSyncRefreshTick((t) => t + 1);
             if (status.result) {
               onFetchComplete(status.result);
               await loadMetadata();
@@ -269,6 +320,7 @@ export function Dashboard({
               pollTimerRef.current = null;
             }
             setLoading(false);
+            setSyncRefreshTick((t) => t + 1);
             message.error(`Failed to fetch cause lists: ${status.error || "Unknown error"}`);
           }
         } catch (pollErr: any) {
@@ -294,6 +346,41 @@ export function Dashboard({
       );
       message.error(`Failed to fetch cause lists: ${detail}`);
     }
+  }
+
+  async function handleFetch() {
+    await _runTrackedFetchJob(() =>
+      startFetchCauseList(selectedDate, undefined, {
+        source: collectionSource,
+        complexKey,
+        fullScan,
+        resume: resumeCheckpoints,
+      })
+    );
+  }
+
+  async function handleRetryFailedBoards(targetDate = selectedDate) {
+    await _runTrackedFetchJob(() => retryFailedEcourtsBoards(targetDate, complexKey));
+  }
+
+  async function handleRetrySingleBoard(
+    targetDate: string,
+    board: {
+      complex_key: string;
+      est_code: string;
+      court_no: string;
+      list_type: string;
+    }
+  ) {
+    await _runTrackedFetchJob(() =>
+      retrySingleEcourtsBoard({
+        hearingDate: targetDate,
+        complexKey: board.complex_key,
+        estCode: board.est_code,
+        courtNo: board.court_no,
+        listType: board.list_type,
+      })
+    );
   }
 
   async function handleDeleteDay(dateStr: string) {
@@ -401,12 +488,10 @@ export function Dashboard({
     return (
       <div className="max-w-md mx-auto mt-16 bg-white rounded-2xl border border-slate-200/80 p-7 shadow-xs space-y-5">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-            <Lock size={18} />
-          </div>
+          <EasyCourtsLogo size={40} className="shrink-0 shadow-xs" />
           <div>
             <h1 className="text-base font-bold text-slate-900 m-0">
-              Admin Operations Sign-In
+              EasyCourts Admin Operations Sign-In
             </h1>
             <p className="text-xs text-slate-500 m-0 mt-0.5">
               Enter your administrator password to manage feeds, fetch lists, or access PostgreSQL tools.
@@ -514,8 +599,8 @@ export function Dashboard({
       <ChannelStatusBanner
         data={latestFetch}
         onRetryFetch={handleFetch}
-        onOpenUpload={() => switchTab("upload")}
-        onOpenChannels={() => switchTab("channels")}
+        onOpenUpload={() => switchTab("overview")}
+        onOpenChannels={() => switchTab("overview")}
       />
 
       {/* Main Grid: Left Sub-Nav + Two Hero Cards */}
@@ -546,32 +631,21 @@ export function Dashboard({
               </button>
 
               <button
-                onClick={() => switchTab("channels")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "channels"
+                onClick={() => switchTab("errors")}
+                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "errors"
                     ? "bg-slate-100/90 text-slate-900 font-semibold"
                     : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Send size={15} className="text-slate-500" />
-                  <span>Channel Feeds</span>
+                  <AlertTriangle size={15} className={failedBoardsCount > 0 ? "text-rose-500" : "text-slate-500"} />
+                  <span>Errors & Diagnostics</span>
                 </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
-                  {channels.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => switchTab("upload")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "upload"
-                    ? "bg-slate-100/90 text-slate-900 font-semibold"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <UploadIcon size={15} className="text-slate-500" />
-                  <span>Manual Upload</span>
-                </div>
+                {failedBoardsCount > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200/70">
+                    {failedBoardsCount}
+                  </span>
+                )}
               </button>
 
               <button
@@ -587,6 +661,22 @@ export function Dashboard({
                 </div>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/60">
                   Postgres
+                </span>
+              </button>
+
+              <button
+                onClick={() => switchTab("traffic")}
+                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "traffic"
+                    ? "bg-slate-100/90 text-slate-900 font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Activity size={15} className="text-slate-500" />
+                  <span>Traffic &amp; SEO</span>
+                </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200/80">
+                  Stats
                 </span>
               </button>
             </nav>
@@ -679,6 +769,18 @@ export function Dashboard({
         <div className="lg:col-span-9 space-y-5">
           {activeTab === "database" ? (
             <DbVerificationViewer />
+          ) : activeTab === "traffic" ? (
+            <TrafficAnalyticsViewer />
+          ) : activeTab === "errors" ? (
+            <ErrorsDiagnosticsViewer
+              selectedDate={selectedDate}
+              onDateChange={onDateChange}
+              complexes={ecourtsComplexes}
+              refreshSignal={syncRefreshTick}
+              retrying={loading}
+              onRetryAllFailed={(d) => void handleRetryFailedBoards(d)}
+              onRetrySingleBoard={(d, b) => void handleRetrySingleBoard(d, b)}
+            />
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
@@ -781,7 +883,7 @@ export function Dashboard({
               )}
             </div>
 
-            {/* Right Status Card (Reference: "Payout account" card) */}
+            {/* Right Status Card: Source Feeds */}
             <div className="md:col-span-5 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between">
@@ -789,32 +891,40 @@ export function Dashboard({
                     Source Feeds
                   </h3>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Verified
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Hybrid Active
                   </span>
                 </div>
 
                 <div className="mt-3 flex items-start gap-3 bg-slate-50/80 rounded-xl p-3 border border-slate-100">
-                  <div className="w-9 h-9 rounded-lg bg-sky-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <Send size={18} />
+                  <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <Globe size={18} />
                   </div>
                   <div>
                     <div className="text-xs font-semibold text-slate-900">
-                      Telegram Judicial Broadcasts
+                      Bengaluru eCourts Web Scraper
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Karnataka High Court & Districts
+                      Primary Web Engine + Telegram Backup
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-3.5 space-y-2 text-xs">
                   <div className="flex items-center justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-400">Connected Channels</span>
-                    <span className="font-semibold text-slate-800">{channels.length} Channels</span>
+                    <span className="text-slate-400">eCourts Complexes</span>
+                    <span className="font-semibold text-slate-800">
+                      {ecourtsComplexes.length || 6} Complexes
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1 border-b border-slate-100">
+                    <span className="text-slate-400">Telegram Backup</span>
+                    <span className="font-semibold text-slate-800">
+                      {channels.length} {channels.length === 1 ? "Channel" : "Channels"}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-400">Parsing Engine</span>
-                    <span className="font-semibold text-slate-800">PDF, Excel, OCR</span>
+                    <span className="font-semibold text-slate-800">eCourts, PDF, Excel, OCR</span>
                   </div>
                   <div className="flex items-center justify-between py-1">
                     <span className="text-slate-400">Deduplication</span>
@@ -826,12 +936,12 @@ export function Dashboard({
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
                 <button
                   onClick={() => setModalOpen(true)}
-                  className="text-slate-700 hover:text-slate-900 font-medium inline-flex items-center gap-1"
+                  className="text-slate-700 hover:text-slate-900 font-medium inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
                 >
-                  <Plus size={13} /> Add channel
+                  <Plus size={13} /> Add backup channel
                 </button>
                 <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <ShieldCheck size={13} className="text-emerald-600" /> PostgreSQL ORM
+                  <ShieldCheck size={13} className="text-emerald-600" /> Unified PostgreSQL
                 </span>
               </div>
             </div>
@@ -932,9 +1042,28 @@ export function Dashboard({
               </div>
             </div>
 
+            {ecourtsCachedDates.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Cached eCourts DB:
+                </span>
+                {ecourtsCachedDates.slice(0, 6).map((item) => (
+                  <Button
+                    key={item.date}
+                    size="small"
+                    loading={importingCached}
+                    onClick={() => handleImportCachedEcourts(item.date)}
+                    className="text-[11px] border-slate-200 text-slate-700"
+                  >
+                    Load {item.date} ({item.count.toLocaleString()})
+                  </Button>
+                ))}
+              </div>
+            )}
+
             {/* Quick Action Buttons */}
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Button
                   type="primary"
                   icon={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
@@ -984,10 +1113,37 @@ export function Dashboard({
               </div>
 
               <span className="text-xs text-slate-400">
-                Next automated cycle: <strong className="text-slate-600 font-medium">8:00 AM IST</strong>
+                Daily Auto-Fetch: <strong className="text-slate-600 font-medium">5:00 PM IST (D-1)</strong>
               </span>
             </div>
           </div>
+
+          {/* Sequential Data Fetch & Auto-Fetch Everyday (IST) */}
+          <EcourtsSyncPanel
+            selectedDate={selectedDate}
+            onDateChange={onDateChange}
+            complexes={ecourtsComplexes}
+            collectionSource={collectionSource}
+            onCollectionSourceChange={setCollectionSource}
+            complexKey={complexKey}
+            onComplexKeyChange={setComplexKey}
+            fullScan={fullScan}
+            onFullScanChange={setFullScan}
+            resume={resumeCheckpoints}
+            onResumeChange={setResumeCheckpoints}
+            loadingFetch={loading}
+            refreshSignal={syncRefreshTick}
+            onStartFetch={handleFetch}
+            onRetryFailed={() => void handleRetryFailedBoards(selectedDate)}
+            onViewErrors={() => switchTab("errors")}
+            onAutoSyncCompleted={async (targetDateIso) => {
+              await loadMetadata();
+              if (targetDateIso) {
+                onDateChange(targetDateIso);
+                await loadStoredForDate(targetDateIso);
+              }
+            }}
+          />
 
           {/* Collection Breakdown by Channel Table */}
           {latestFetch && latestFetch.channel_results.length > 0 && (
@@ -1223,7 +1379,7 @@ export function Dashboard({
                         icon={<UploadIcon size={13} />}
                         onClick={() => {
                           setFetchModalOpen(false);
-                          setActiveTab("upload");
+                          switchTab("overview");
                         }}
                       >
                         Manual Upload

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -23,11 +24,12 @@ from app.parser.excel_parser import parse_excel_causelist
 from app.parser.image_parser import extract_text_from_image
 from app.parser.normalizer import parse_text_causelist
 from app.parser.pdf_parser import parse_pdf_causelist
-from app.security import require_admin
+from app.security import rate_limit, require_admin
 from app.services.causelist_service import causelist_service
 from app.services.search_service import filter_records
 
 router = APIRouter(prefix="/api", tags=["causelist"])
+_JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 
 @router.post("/causelist/fetch", response_model=FetchCauseListResponse, dependencies=[Depends(require_admin)])
@@ -36,6 +38,10 @@ async def fetch_causelist(payload: FetchCauseListRequest):
         hearing_date=payload.hearing_date,
         channel_ids=payload.channels,
         use_demo_if_unconfigured=payload.use_demo_if_unconfigured,
+        source=payload.source,
+        complex_key=payload.complex_key,
+        full_scan=payload.full_scan,
+        resume=payload.resume,
     )
 
 
@@ -46,12 +52,18 @@ async def start_fetch_causelist(payload: FetchCauseListRequest):
         hearing_date=payload.hearing_date,
         channel_ids=payload.channels,
         use_demo_if_unconfigured=payload.use_demo_if_unconfigured,
+        source=payload.source,
+        complex_key=payload.complex_key,
+        full_scan=payload.full_scan,
+        resume=payload.resume,
     )
 
 
 @router.get("/causelist/fetch/status/{job_id}", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 def get_fetch_causelist_status(job_id: str):
     """Get live progress and final result for a cause list fetch job."""
+    if not _JOB_ID_PATTERN.fullmatch(job_id):
+        raise HTTPException(status_code=400, detail="Invalid job ID format")
     job = causelist_service.get_fetch_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Fetch job not found")
@@ -129,7 +141,7 @@ def get_stored_collection(hearing_date: str = Query(...)):
     return causelist_service.get_collection(hearing_date)
 
 
-@router.get("/causelist/search", response_model=List[CauseListRecord])
+@router.get("/causelist/search", response_model=List[CauseListRecord], dependencies=[Depends(rate_limit("search", 120, 60))])
 def search_causelist(
     hearing_date: str = Query(...),
     lawyer_name: Optional[str] = Query(None),
@@ -168,7 +180,7 @@ def get_summary(hearing_date: str = Query(...)):
     return summary
 
 
-@router.post("/export/excel")
+@router.post("/export/excel", dependencies=[Depends(rate_limit("export", 30, 60))])
 def export_excel(payload: ExportRequest):
     records = filter_records(
         records=causelist_service.get_records(payload.hearing_date),
@@ -186,7 +198,7 @@ def export_excel(payload: ExportRequest):
     )
 
 
-@router.post("/export/pdf")
+@router.post("/export/pdf", dependencies=[Depends(rate_limit("export", 30, 60))])
 def export_pdf(payload: ExportRequest):
     records = filter_records(
         records=causelist_service.get_records(payload.hearing_date),
@@ -219,14 +231,14 @@ def export_pdf(payload: ExportRequest):
     )
 
 
-@router.post("/export/process-memo")
+@router.post("/export/process-memo", dependencies=[Depends(rate_limit("export", 30, 60))])
 def export_process_memo(payload: ProcessMemoBatchRequest):
     """Generate filled Process Memo PDF pages for one or more individual cases."""
     if not payload.items:
         raise HTTPException(status_code=400, detail="At least one case form item is required.")
     pdf_bytes = generate_process_memo_pdf(payload.items)
     safe_lawyer = "".join(c if c.isalnum() else "_" for c in (payload.lawyer_name or "lawyer")).strip("_") or "lawyer"
-    date_part = payload.hearing_date or "memo"
+    date_part = "".join(c if c.isalnum() or c in "-_" else "_" for c in (payload.hearing_date or "memo")).strip("_") or "memo"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -234,12 +246,14 @@ def export_process_memo(payload: ProcessMemoBatchRequest):
     )
 
 
-@router.post("/export/process-memo/preview")
+@router.post("/export/process-memo/preview", dependencies=[Depends(rate_limit("export", 30, 60))])
 def preview_process_memo(payload: ProcessMemoBatchRequest):
     """Render Process Memo PDF pages as PNG data URLs for cross-platform mobile & desktop preview."""
     if not payload.items:
         raise HTTPException(status_code=400, detail="At least one case form item is required.")
-    total_pages, preview_pages = render_process_memo_preview_images(payload.items)
+    if len(payload.items) > 50:
+        raise HTTPException(status_code=400, detail="Preview supports at most 50 cases per request.")
+    total_pages, preview_pages = render_process_memo_preview_images(payload.items[:25])
     return {
         "total_pages": total_pages,
         "rendered_pages": len(preview_pages),

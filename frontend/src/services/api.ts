@@ -3,21 +3,30 @@ import type {
   AdminAuthStatus,
   AdminLoginResponse,
   AuditLogEntry,
+  BulkEnrichJobStatus,
+  BulkReportItem,
   CauseListRecord,
   ChannelAccessType,
   ChannelConfig,
+  CollectionSource,
   CourtHallReportItem,
   DailySummaryResponse,
   DbMaintenanceResponse,
   DbStatsResponse,
   DbTableQueryResponse,
   DeleteDayResponse,
+  EcourtsAutoSyncStatus,
+  EcourtsCachedDate,
+  EcourtsComplexInfo,
+  EcourtsSyncBoardsResponse,
   FetchCauseListResponse,
   FetchJobStatusResponse,
+  FrequentLawyerItem,
   LawyerReportItem,
   ProcessMemoBatchRequest,
   PurgeDaysResponse,
   SearchFilters,
+  TrafficAnalyticsResponse,
 } from "../types/causelist";
 
 const ADMIN_TOKEN_KEY = "causelist_admin_token";
@@ -58,6 +67,17 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const requestUrl = String(error?.config?.url || "");
+    if (error?.response?.status === 401 && !requestUrl.includes("/api/admin/auth/login")) {
+      clearAdminToken();
+    }
+    return Promise.reject(error);
+  }
+);
+
 export async function getAdminAuthStatus(): Promise<AdminAuthStatus> {
   const { data } = await api.get("/api/admin/auth/status");
   return data;
@@ -70,6 +90,19 @@ export async function loginAdmin(
   const { data } = await api.post("/api/admin/auth/login", { username, password });
   setAdminToken(data.access_token);
   return data;
+}
+
+export async function logoutAdmin(): Promise<void> {
+  const token = getAdminToken();
+  clearAdminToken();
+  if (!token) return;
+  try {
+    await api.post("/api/admin/auth/logout", null, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    // Ignore errors when session is already expired or server unreachable
+  }
 }
 
 export async function getAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
@@ -145,7 +178,13 @@ export async function getDistricts(): Promise<string[]> {
 
 export async function fetchCauseList(
   hearingDate: string,
-  channels?: string[]
+  channels?: string[],
+  options?: {
+    source?: CollectionSource;
+    complexKey?: string;
+    fullScan?: boolean;
+    resume?: boolean;
+  }
 ): Promise<FetchCauseListResponse> {
   const { data } = await api.post(
     "/api/causelist/fetch",
@@ -153,6 +192,10 @@ export async function fetchCauseList(
       hearing_date: hearingDate,
       channels,
       use_demo_if_unconfigured: true,
+      source: options?.source || "auto",
+      complex_key: options?.complexKey || "all",
+      full_scan: options?.fullScan || false,
+      resume: options?.resume ?? true,
     },
     { timeout: 300000 }
   );
@@ -161,14 +204,165 @@ export async function fetchCauseList(
 
 export async function startFetchCauseList(
   hearingDate: string,
-  channels?: string[]
+  channels?: string[],
+  options?: {
+    source?: CollectionSource;
+    complexKey?: string;
+    fullScan?: boolean;
+    resume?: boolean;
+  }
 ): Promise<FetchJobStatusResponse> {
   const { data } = await api.post("/api/causelist/fetch/start", {
     hearing_date: hearingDate,
     channels,
     use_demo_if_unconfigured: true,
+    source: options?.source || "auto",
+    complex_key: options?.complexKey || "all",
+    full_scan: options?.fullScan || false,
+    resume: options?.resume ?? true,
   });
   return data;
+}
+
+export async function getEcourtsComplexes(): Promise<EcourtsComplexInfo[]> {
+  const { data } = await api.get("/api/ecourts/complexes");
+  return data;
+}
+
+export async function getEcourtsCachedDates(): Promise<EcourtsCachedDate[]> {
+  const { data } = await api.get("/api/ecourts/cached-dates");
+  return data?.dates || [];
+}
+
+export async function importEcourtsCachedDate(
+  hearingDate: string,
+  complexKey = "all"
+): Promise<FetchCauseListResponse> {
+  const { data } = await api.post("/api/ecourts/import-cached", {
+    hearing_date: hearingDate,
+    complex_key: complexKey,
+  });
+  return data;
+}
+
+export async function getEcourtsSyncBoards(
+  hearingDate: string,
+  complexKey = "all"
+): Promise<EcourtsSyncBoardsResponse> {
+  const { data } = await api.get("/api/ecourts/sync-boards", {
+    params: {
+      date: hearingDate,
+      complex_key: complexKey === "all" ? undefined : complexKey,
+    },
+  });
+  return data;
+}
+
+export async function retryFailedEcourtsBoards(
+  hearingDate: string,
+  complexKey = "all"
+): Promise<FetchJobStatusResponse> {
+  const { data } = await api.post("/api/ecourts/retry-failed", {
+    hearing_date: hearingDate,
+    complex_key: complexKey,
+  });
+  return data;
+}
+
+export async function retrySingleEcourtsBoard(payload: {
+  hearingDate: string;
+  complexKey: string;
+  estCode: string;
+  courtNo: string;
+  listType: string;
+}): Promise<FetchJobStatusResponse> {
+  const { data } = await api.post("/api/ecourts/retry-board", {
+    hearing_date: payload.hearingDate,
+    complex_key: payload.complexKey,
+    est_code: payload.estCode,
+    court_no: payload.courtNo,
+    list_type: payload.listType,
+  });
+  return data;
+}
+
+export async function getEcourtsAutoSync(): Promise<EcourtsAutoSyncStatus> {
+  const { data } = await api.get("/api/ecourts/auto-sync");
+  return data;
+}
+
+export async function updateEcourtsAutoSync(payload: {
+  enabled?: boolean;
+  run_time_ist?: string;
+  complex_key?: string;
+  full_scan?: boolean;
+  target_day?: "auto" | "today" | "tomorrow" | "custom";
+  run_date?: string;
+  target_date?: string;
+  auto_retry_enabled?: boolean;
+  retry_delay_minutes?: number;
+}): Promise<EcourtsAutoSyncStatus> {
+  const { data } = await api.put("/api/ecourts/auto-sync", payload);
+  return data;
+}
+
+export async function runEcourtsAutoSyncNow(): Promise<{
+  job: Record<string, any>;
+  config: EcourtsAutoSyncStatus;
+}> {
+  const { data } = await api.post("/api/ecourts/auto-sync/run-now");
+  return data;
+}
+
+export async function downloadBulkExcelTemplate(): Promise<void> {
+  const response = await api.get("/api/cases/bulk-template", { responseType: "blob" });
+  const url = window.URL.createObjectURL(new Blob([response.data]));
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", "court_bulk_template.xlsx");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function startBulkEnrichAsync(
+  file: File,
+  complexKey = "auto",
+  maxCacheAgeHours = 24
+): Promise<{ job_id: string; status: string; status_url: string; download_url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("complex_key", complexKey);
+  formData.append("max_cache_age_hours", String(maxCacheAgeHours));
+  const { data } = await api.post("/api/cases/bulk-enrich/async", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+
+export async function getBulkEnrichJobStatus(jobId: string): Promise<BulkEnrichJobStatus> {
+  const { data } = await api.get(`/api/cases/bulk-enrich/${encodeURIComponent(jobId)}`);
+  return data;
+}
+
+export async function getBulkReports(): Promise<BulkReportItem[]> {
+  const { data } = await api.get("/api/cases/bulk-reports");
+  return data?.reports || [];
+}
+
+export async function downloadEnrichedExcel(jobId: string): Promise<void> {
+  const response = await api.get(`/api/cases/bulk-enrich/${encodeURIComponent(jobId)}/download`, {
+    responseType: "blob",
+  });
+  const url = window.URL.createObjectURL(new Blob([response.data]));
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", `court_report_${jobId}.xlsx`);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
 }
 
 export async function getFetchCauseListStatus(
@@ -232,6 +426,16 @@ export async function getLawyerReport(
   return data;
 }
 
+export async function getFrequentLawyers(
+  hearingDate: string,
+  limit = 8
+): Promise<FrequentLawyerItem[]> {
+  const { data } = await api.get("/api/reports/frequent-lawyers", {
+    params: { hearing_date: hearingDate, limit },
+  });
+  return data;
+}
+
 export async function getCourtHallReport(
   hearingDate: string,
   district?: string,
@@ -289,6 +493,15 @@ export async function purgeOldDays(keepDays = 3): Promise<PurgeDaysResponse> {
   const { data } = await api.post("/api/admin/days/purge", null, {
     params: { keep_days: keepDays },
   });
+  return data;
+}
+
+export async function trackPageVisit(path: string, referrer?: string): Promise<void> {
+  await api.post("/api/analytics/visit", { path, referrer: referrer || undefined });
+}
+
+export async function getTrafficAnalytics(days = 14): Promise<TrafficAnalyticsResponse> {
+  const { data } = await api.get("/api/admin/analytics/traffic", { params: { days } });
   return data;
 }
 

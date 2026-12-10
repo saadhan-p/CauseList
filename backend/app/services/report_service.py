@@ -1,6 +1,25 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
+import re
 from typing import Dict, List
-from app.models import CauseListRecord, CourtHallReportItem, LawyerReportItem
+from app.models import CauseListRecord, CourtHallReportItem, FrequentLawyerItem, LawyerReportItem
+
+
+def build_frequent_lawyers(
+    records: List[CauseListRecord],
+    limit: int = 8,
+) -> List[FrequentLawyerItem]:
+    counts: Counter[str] = Counter()
+    for rec in records:
+        raw = (rec.lawyer_name or "").strip()
+        if not raw or raw.lower() in {"-", "na", "n/a", "unassigned", "unassigned / unknown advocate"}:
+            continue
+        for part in re.split(r"\s+/\s+", raw):
+            name = part.strip()
+            if name and name.lower() not in {"-", "na", "n/a"}:
+                counts[name] += 1
+
+    sorted_items = sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:limit]
+    return [FrequentLawyerItem(lawyer_name=name, total_cases=cnt) for name, cnt in sorted_items]
 
 
 def build_lawyer_report(records: List[CauseListRecord]) -> List[LawyerReportItem]:

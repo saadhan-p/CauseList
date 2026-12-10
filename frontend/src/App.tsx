@@ -2,24 +2,22 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Button, ConfigProvider, Drawer, Input, Modal, Spin, message } from "antd";
 import dayjs from "dayjs";
 import {
+  Activity,
+  AlertTriangle,
   BarChart3,
   BookOpen,
   CheckCircle2,
   ChevronRight,
   Database,
   ExternalLink,
-  FileText,
+  FileSpreadsheet,
   History,
   LayoutDashboard,
   ListFilter,
-  Lock,
   LogOut,
   Menu,
-  Scale,
   Search,
-  Send,
   Settings,
-  ShieldCheck,
 } from "lucide-react";
 import {
   BrowserRouter,
@@ -32,12 +30,13 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { CauseList } from "./pages/CauseList";
+import { EasyCourtsLogo } from "./components/EasyCourtsLogo";
+import { applyAdminSeo, applyRouteSeoAndTrack } from "./utils/seo";
 import {
-  clearAdminToken,
   getAdminAuthStatus,
   getAuditLogs,
-  getChannels,
   loginAdmin,
+  logoutAdmin,
 } from "./services/api";
 import type { AuditLogEntry, FetchCauseListResponse } from "./types/causelist";
 
@@ -47,8 +46,11 @@ const Dashboard = lazy(() =>
 const Reports = lazy(() =>
   import("./pages/Reports").then((m) => ({ default: m.Reports }))
 );
+const ExcelFiller = lazy(() =>
+  import("./pages/ExcelFiller").then((m) => ({ default: m.ExcelFiller }))
+);
 
-type AdminTabKey = "overview" | "channels" | "upload" | "database";
+type AdminTabKey = "overview" | "errors" | "database" | "traffic";
 
 /**
  * Standalone Public / Lawyer Portal layout ('/' and '/reports').
@@ -61,6 +63,10 @@ function PublicShell() {
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  useEffect(() => {
+    applyRouteSeoAndTrack(location.pathname);
+  }, [location.pathname]);
+
   const navItems = [
     {
       key: "/",
@@ -72,6 +78,12 @@ function PublicShell() {
       key: "/reports",
       label: "Analytics",
       icon: <BarChart3 size={16} />,
+    },
+    {
+      key: "/excel-filler",
+      label: "Excel Filler",
+      icon: <FileSpreadsheet size={16} />,
+      badge: "XLSX",
     },
   ];
 
@@ -91,12 +103,10 @@ function PublicShell() {
               onClick={() => setMobileNavOpen(false)}
               className="flex items-center gap-2.5 text-slate-900 no-underline"
             >
-              <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                <Scale size={15} />
-              </div>
+              <EasyCourtsLogo size={28} className="shrink-0 shadow-xs" />
               <div className="flex flex-col">
                 <span className="font-bold text-sm tracking-tight text-slate-900 leading-none">
-                  CauseList
+                  EasyCourts
                 </span>
                 <span className="text-[10px] text-slate-400 font-medium tracking-wide mt-0.5">
                   Karnataka Judiciary
@@ -155,11 +165,9 @@ function PublicShell() {
         </div>
 
         <div className="p-3 m-3 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center font-bold text-xs shrink-0">
-            K
-          </div>
+          <EasyCourtsLogo size={32} className="shrink-0" />
           <div className="overflow-hidden leading-tight flex-1">
-            <div className="text-xs font-semibold text-slate-900 truncate">Karnataka Judiciary</div>
+            <div className="text-xs font-semibold text-slate-900 truncate">EasyCourts</div>
             <div className="text-[10px] text-slate-400 truncate">Public Cause List Portal</div>
           </div>
         </div>
@@ -198,11 +206,13 @@ function PublicShell() {
               <Menu size={17} />
             </button>
             <div className="flex sm:hidden items-center gap-2 min-w-0">
-              <div className="w-6 h-6 rounded-md bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <Scale size={13} />
-              </div>
+              <EasyCourtsLogo size={24} className="shrink-0" />
               <span className="font-bold text-xs text-slate-900 truncate">
-                {location.pathname === "/reports" ? "Analytics" : "Cause List"}
+                {location.pathname === "/reports"
+                  ? "Analytics"
+                  : location.pathname === "/excel-filler"
+                  ? "Excel Filler"
+                  : "Cause List"}
               </span>
             </div>
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500">
@@ -211,7 +221,11 @@ function PublicShell() {
               <span className="text-slate-400">Karnataka Judiciary</span>
               <ChevronRight size={13} className="text-slate-300" />
               <span className="font-semibold text-slate-800">
-                {location.pathname === "/reports" ? "Analytics & Reports" : "Cause List Roster"}
+                {location.pathname === "/reports"
+                  ? "Analytics & Reports"
+                  : location.pathname === "/excel-filler"
+                  ? "Excel Sheet Case Filler"
+                  : "Cause List Roster"}
               </span>
             </div>
           </div>
@@ -253,6 +267,7 @@ function PublicShell() {
                 path="/reports"
                 element={<Reports selectedDate={selectedDate} onDateChange={setSelectedDate} />}
               />
+              <Route path="/excel-filler" element={<ExcelFiller />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
@@ -275,7 +290,6 @@ function AdminShell() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditAuthError, setAuditAuthError] = useState(false);
-  const [channelCount, setChannelCount] = useState<number | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Admin portal gate state
@@ -292,9 +306,14 @@ function AdminShell() {
 
   const tabParam = searchParams.get("tab") as AdminTabKey | null;
   const stateTab = (location.state as { tab?: AdminTabKey } | null)?.tab ?? null;
-  const activeTab: AdminTabKey = tabParam || stateTab || "overview";
+  const rawTab = tabParam || stateTab || "overview";
+  const activeTab: AdminTabKey =
+    rawTab === "errors" || rawTab === "database" || rawTab === "traffic"
+      ? rawTab
+      : "overview";
 
   useEffect(() => {
+    applyAdminSeo();
     void verifyAuth();
   }, []);
 
@@ -377,19 +396,12 @@ function AdminShell() {
   }
 
   function handleAdminSignOut() {
-    clearAdminToken();
+    void logoutAdmin();
     setAuthenticated(false);
     setLatestFetch(null);
     setAuditLogOpen(false);
-    message.info("Signed out of Admin Console");
+    message.info("Signed out of EasyCourts Admin Console");
   }
-
-  useEffect(() => {
-    if (!authChecked || !authenticated) return;
-    void getChannels()
-      .then((chs) => setChannelCount(chs.filter((c) => c.enabled).length))
-      .catch(() => {});
-  }, [authChecked, authenticated, latestFetch, activeTab]);
 
   useEffect(() => {
     if (!auditLogOpen || !authenticated) return;
@@ -420,12 +432,10 @@ function AdminShell() {
               onClick={() => setMobileNavOpen(false)}
               className="flex items-center gap-2.5 text-slate-900 no-underline"
             >
-              <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                <ShieldCheck size={15} />
-              </div>
+              <EasyCourtsLogo size={28} className="shrink-0 shadow-xs" />
               <div className="flex flex-col">
                 <span className="font-bold text-sm tracking-tight text-slate-900 leading-none">
-                  CauseList
+                  EasyCourts
                 </span>
                 <span className="text-[10px] text-slate-400 font-medium tracking-wide mt-0.5">
                   Admin Console
@@ -465,6 +475,22 @@ function AdminShell() {
                   )}
                 </button>
                 <button
+                  onClick={() => selectAdminTab("errors")}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+                    activeTab === "errors"
+                      ? "bg-slate-100 text-slate-900 font-semibold"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <AlertTriangle
+                      size={15}
+                      className={activeTab === "errors" ? "text-slate-900" : "text-slate-400"}
+                    />
+                    <span>Errors & Diagnostics</span>
+                  </div>
+                </button>
+                <button
                   onClick={() => selectAdminTab("database")}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
                     activeTab === "database"
@@ -482,39 +508,23 @@ function AdminShell() {
                   <span className="text-[10px] text-slate-400 font-mono">Postgres</span>
                 </button>
                 <button
-                  onClick={() => selectAdminTab("channels")}
+                  onClick={() => selectAdminTab("traffic")}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
-                    activeTab === "channels"
+                    activeTab === "traffic"
                       ? "bg-slate-100 text-slate-900 font-semibold"
                       : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
-                    <Send
+                    <Activity
                       size={15}
-                      className={activeTab === "channels" ? "text-slate-900" : "text-slate-400"}
+                      className={activeTab === "traffic" ? "text-slate-900" : "text-slate-400"}
                     />
-                    <span>Telegram Feeds</span>
+                    <span>Traffic &amp; SEO</span>
                   </div>
-                  <span className="text-[10px] text-slate-400">
-                    {channelCount !== null ? `${channelCount} Active` : "Live"}
+                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded-full font-semibold">
+                    Live
                   </span>
-                </button>
-                <button
-                  onClick={() => selectAdminTab("upload")}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
-                    activeTab === "upload"
-                      ? "bg-slate-100 text-slate-900 font-semibold"
-                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <FileText
-                      size={15}
-                      className={activeTab === "upload" ? "text-slate-900" : "text-slate-400"}
-                    />
-                    <span>Manual Ingest</span>
-                  </div>
                 </button>
               </nav>
             </div>
@@ -550,9 +560,7 @@ function AdminShell() {
         </div>
 
         <div className="p-3 m-3 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
-            A
-          </div>
+          <EasyCourtsLogo size={32} className="shrink-0" />
           <div className="overflow-hidden leading-tight flex-1">
             <div className="text-xs font-semibold text-slate-900 truncate">Admin Console</div>
             <div className="text-[10px] text-slate-400 truncate">Ingestion & Storage</div>
@@ -564,12 +572,12 @@ function AdminShell() {
 
   function getAdminBreadcrumb(): string {
     switch (activeTab) {
-      case "channels":
-        return "Telegram Channel Feeds";
-      case "upload":
-        return "Manual Document Ingest";
+      case "errors":
+        return "Errors & Diagnostics";
       case "database":
         return "PostgreSQL Database Viewer";
+      case "traffic":
+        return "Traffic & SEO Analytics";
       default:
         return "Admin Operations & Ingestion";
     }
@@ -588,12 +596,10 @@ function AdminShell() {
       <div className="min-h-screen bg-[#f5f6f8] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200/90 p-7 shadow-sm space-y-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <Lock size={18} />
-            </div>
+            <EasyCourtsLogo size={40} className="shrink-0 shadow-xs" />
             <div>
               <h1 className="text-base font-bold text-slate-900 m-0">
-                Admin Console Sign-In
+                EasyCourts Admin Console Sign-In
               </h1>
               <p className="text-xs text-slate-500 m-0 mt-0.5">
                 Protected area. Sign in with administrator credentials to manage feeds and data.
@@ -710,9 +716,7 @@ function AdminShell() {
               <Menu size={17} />
             </button>
             <div className="flex sm:hidden items-center gap-2 min-w-0">
-              <div className="w-6 h-6 rounded-md bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <ShieldCheck size={13} />
-              </div>
+              <EasyCourtsLogo size={24} className="shrink-0" />
               <span className="font-bold text-xs text-slate-900 truncate">
                 {getAdminBreadcrumb()}
               </span>

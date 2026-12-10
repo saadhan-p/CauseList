@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { AutoComplete, Button, DatePicker, Modal, message } from "antd";
 import dayjs from "dayjs";
 import {
@@ -10,8 +11,8 @@ import {
   Search,
   User,
 } from "lucide-react";
-import { searchCauseList } from "../services/api";
-import type { CauseListRecord } from "../types/causelist";
+import { getFrequentLawyers, searchCauseList } from "../services/api";
+import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
 import { ProcessMemoStep } from "./ProcessMemoStep";
 
 interface Props {
@@ -45,7 +46,21 @@ export function LawyerCauseListModal({
   const [searchedLawyer, setSearchedLawyer] = useState("");
   const [copied, setCopied] = useState(false);
   const [step, setStep] = useState<"list" | "memo">("list");
-  const printRef = useRef<HTMLDivElement>(null);
+  const [frequentLawyers, setFrequentLawyers] = useState<FrequentLawyerItem[]>([]);
+  const hasPrintableSheet = Boolean(
+    open && step === "list" && searchedLawyer && matchedRecords.length > 0
+  );
+
+  useEffect(() => {
+    if (hasPrintableSheet) {
+      document.body.classList.add("printing-causelist-sheet");
+    } else {
+      document.body.classList.remove("printing-causelist-sheet");
+    }
+    return () => {
+      document.body.classList.remove("printing-causelist-sheet");
+    };
+  }, [hasPrintableSheet]);
 
   useEffect(() => {
     if (open) {
@@ -58,6 +73,21 @@ export function LawyerCauseListModal({
       }
     }
   }, [open, initialLawyerName, initialDate]);
+
+  useEffect(() => {
+    if (!open || !hearingDate) return;
+    let active = true;
+    void getFrequentLawyers(hearingDate, 8)
+      .then((items) => {
+        if (active) setFrequentLawyers(items);
+      })
+      .catch(() => {
+        if (active) setFrequentLawyers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, hearingDate]);
 
   async function handleGenerate(name: string, date: string) {
     const trimmed = name.trim();
@@ -153,7 +183,55 @@ export function LawyerCauseListModal({
     return availableLawyers.map((name) => ({ value: name, label: name }));
   }, [availableLawyers]);
 
+  function renderSheetContent() {
+    return (
+      <>
+        {/* 1. Large Top Centered Lawyer Name */}
+        <div className="text-center space-y-1">
+          <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight text-slate-900 m-0 break-words">
+            {searchedLawyer}
+          </h2>
+          <div className="text-xs font-medium text-slate-500">
+            Hearing Schedule • {dayjs(hearingDate).format("dddd, MMMM D, YYYY")}
+          </div>
+        </div>
+
+        {/* 2. Court Halls and Stages */}
+        <div className="space-y-7 pt-2">
+          {groupedData.map((hallGroup) => (
+            <div key={hallGroup.courtHall} className="space-y-3.5">
+              {/* Court Hall Name Heading */}
+              <div className="border-b-2 border-slate-900 pb-1.5 flex items-baseline justify-between break-after-avoid">
+                <h3 className="text-base font-bold text-slate-900 m-0 tracking-tight">
+                  Court Hall: {hallGroup.courtHall}
+                </h3>
+                <span className="text-xs font-semibold text-slate-500 font-mono">
+                  {hallGroup.totalCases} {hallGroup.totalCases === 1 ? "case" : "cases"}
+                </span>
+              </div>
+
+              {/* Stages and Cases */}
+              <div className="space-y-3.5 pl-1">
+                {hallGroup.stages.map((stageGroup) => (
+                  <div key={stageGroup.stage} className="space-y-1.5 break-inside-avoid">
+                    <div className="text-xs font-semibold text-slate-700 capitalize">
+                      Case Stage ({stageGroup.stage.toLowerCase()}):
+                    </div>
+                    <div className="text-xs text-slate-800 leading-relaxed font-mono bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
+                      {stageGroup.cases.join(", ")}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  }
+
   return (
+    <>
     <Modal
       open={open}
       onCancel={onClose}
@@ -234,22 +312,59 @@ export function LawyerCauseListModal({
             </div>
           </div>
 
-          {/* Quick Select Suggestion Pills if none selected */}
-          {availableLawyers.length > 0 && !searchedLawyer && (
-            <div className="pt-2 border-t border-slate-200/60 flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-slate-400 font-medium mr-1">Frequent:</span>
-              {availableLawyers.slice(0, 5).map((name) => (
-                <button
-                  key={name}
-                  onClick={() => {
-                    setLawyerName(name);
-                    void handleGenerate(name, hearingDate);
-                  }}
-                  className="text-[11px] text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg px-2 py-0.5 transition-colors"
-                >
-                  {name}
-                </button>
-              ))}
+          {/* Frequent Lawyers Pill Bar with Case Counts */}
+          {(frequentLawyers.length > 0 || availableLawyers.length > 0) && (
+            <div className="pt-2.5 border-t border-slate-200/60 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Frequent Lawyers
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {frequentLawyers.length > 0
+                  ? frequentLawyers.map((item) => {
+                      const isSelected =
+                        searchedLawyer.trim().toLowerCase() ===
+                        item.lawyer_name.trim().toLowerCase();
+                      return (
+                        <button
+                          key={item.lawyer_name}
+                          type="button"
+                          onClick={() => {
+                            setLawyerName(item.lawyer_name);
+                            void handleGenerate(item.lawyer_name, hearingDate);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer border ${
+                            isSelected
+                              ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                              : "bg-white text-slate-800 border-slate-200/90 hover:border-slate-300 hover:bg-slate-100/70"
+                          }`}
+                        >
+                          <span>{item.lawyer_name}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none ${
+                              isSelected
+                                ? "bg-white/20 text-white"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {item.total_cases}
+                          </span>
+                        </button>
+                      );
+                    })
+                  : availableLawyers.slice(0, 8).map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => {
+                          setLawyerName(name);
+                          void handleGenerate(name, hearingDate);
+                        }}
+                        className="inline-flex items-center rounded-full bg-white hover:bg-slate-100/70 border border-slate-200/90 px-3 py-1 text-xs font-semibold text-slate-800 transition-colors cursor-pointer"
+                      >
+                        {name}
+                      </button>
+                    ))}
+              </div>
             </div>
           )}
         </div>
@@ -293,50 +408,8 @@ export function LawyerCauseListModal({
 
         {/* Formatted Sheet: Matches the User's Reference Image Exactly */}
         {searchedLawyer && matchedRecords.length > 0 ? (
-          <div
-            ref={printRef}
-            className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-8 shadow-xs space-y-6 sm:space-y-7 text-slate-900 font-sans print:border-none print:shadow-none print:p-0"
-          >
-            {/* 1. Large Top Centered Lawyer Name */}
-            <div className="text-center space-y-1">
-              <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight text-slate-900 m-0 break-words">
-                {searchedLawyer}
-              </h2>
-              <div className="text-xs font-medium text-slate-500">
-                Hearing Schedule • {dayjs(hearingDate).format("dddd, MMMM D, YYYY")}
-              </div>
-            </div>
-
-            {/* 2. Court Halls and Stages */}
-            <div className="space-y-8 pt-2">
-              {groupedData.map((hallGroup) => (
-                <div key={hallGroup.courtHall} className="space-y-4">
-                  {/* Court Hall Name Heading */}
-                  <div className="border-b-2 border-slate-900 pb-1.5 flex items-baseline justify-between">
-                    <h3 className="text-base font-bold text-slate-900 m-0 tracking-tight">
-                      Court Hall: {hallGroup.courtHall}
-                    </h3>
-                    <span className="text-xs font-semibold text-slate-500 font-mono">
-                      {hallGroup.totalCases} {hallGroup.totalCases === 1 ? "case" : "cases"}
-                    </span>
-                  </div>
-
-                  {/* Stages and Cases */}
-                  <div className="space-y-4 pl-1">
-                    {hallGroup.stages.map((stageGroup) => (
-                      <div key={stageGroup.stage} className="space-y-1.5">
-                        <div className="text-xs font-semibold text-slate-700 capitalize">
-                          Case Stage ({stageGroup.stage.toLowerCase()}):
-                        </div>
-                        <div className="text-xs text-slate-800 leading-relaxed font-mono bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
-                          {stageGroup.cases.join(", ")}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-8 shadow-xs space-y-6 sm:space-y-7 text-slate-900 font-sans">
+            {renderSheetContent()}
           </div>
         ) : searchedLawyer && !loading ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
@@ -366,5 +439,16 @@ export function LawyerCauseListModal({
       </div>
       )}
     </Modal>
+    {hasPrintableSheet &&
+      createPortal(
+        <div
+          id="causelist-print-root"
+          className="hidden print:block text-slate-900 font-sans space-y-6"
+        >
+          {renderSheetContent()}
+        </div>,
+        document.body
+      )}
+    </>
   );
 }

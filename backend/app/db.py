@@ -22,8 +22,12 @@ from app.orm_models import (
     CauseListRecordModel,
     ChannelModel,
     DailyCollectionModel,
+    EcourtsCaseRecordModel,
+    EcourtsCauselistEntryModel,
+    EcourtsSyncBoardModel,
     FetchJobModel,
     IngestionRunModel,
+    PageViewModel,
 )
 
 _ENGINES: Dict[str, Engine] = {}
@@ -663,10 +667,14 @@ def _format_size(bytes_num: int) -> str:
 
 _INSPECTABLE_TABLES = {
     "causelist_records": CauseListRecordModel,
+    "causelist_entries": EcourtsCauselistEntryModel,
+    "causelist_sync_boards": EcourtsSyncBoardModel,
+    "case_records": EcourtsCaseRecordModel,
     "daily_collections": DailyCollectionModel,
     "channels": ChannelModel,
     "ingestion_runs": IngestionRunModel,
     "audit_logs": AuditLogModel,
+    "page_views": PageViewModel,
 }
 
 
@@ -828,6 +836,8 @@ def query_table(
         order_col = getattr(model_cls, "id").desc()
     elif hasattr(model_cls, "created_at"):
         order_col = getattr(model_cls, "created_at").desc()
+    elif hasattr(model_cls, "updated_at"):
+        order_col = getattr(model_cls, "updated_at").desc()
     else:
         order_col = getattr(model_cls, "hearing_date").desc()
 

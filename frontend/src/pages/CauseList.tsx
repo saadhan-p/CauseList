@@ -20,8 +20,12 @@ import { useSearchParams } from "react-router-dom";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { LawyerCauseListModal } from "../components/LawyerCauseListModal";
-import { getDistricts, searchCauseList } from "../services/api";
-import type { CauseListRecord, FetchCauseListResponse } from "../types/causelist";
+import { getDistricts, getEcourtsComplexes, searchCauseList } from "../services/api";
+import type {
+  CauseListRecord,
+  EcourtsComplexInfo,
+  FetchCauseListResponse,
+} from "../types/causelist";
 
 interface CauseListProps {
   selectedDate: string;
@@ -33,6 +37,8 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const [searchParams] = useSearchParams();
   const [records, setRecords] = useState<CauseListRecord[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
+  const [complexes, setComplexes] = useState<EcourtsComplexInfo[]>([]);
+  const [extraCourtNames, setExtraCourtNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedCase, setSelectedCase] = useState<CauseListRecord | null>(null);
   const [makeListModalOpen, setMakeListModalOpen] = useState(false);
@@ -41,7 +47,12 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const availableLawyers = useMemo(() => {
     const set = new Set<string>();
     for (const r of records) {
-      if (r.lawyer_name?.trim()) set.add(r.lawyer_name.trim());
+      if (r.lawyer_name?.trim()) {
+        for (const part of r.lawyer_name.split(/\s+\/\s+/)) {
+          const clean = part.trim();
+          if (clean) set.add(clean);
+        }
+      }
     }
     return Array.from(set).sort();
   }, [records]);
@@ -49,8 +60,28 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const [lawyerName, setLawyerName] = useState("");
   const [courtHall, setCourtHall] = useState("");
   const [district, setDistrict] = useState<string | undefined>(undefined);
-  const [courtName, setCourtName] = useState("");
+  const [courtName, setCourtName] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState(searchParams.get("q") || "");
+
+  const courtOptions = useMemo(() => {
+    const opts: { label: string; value: string }[] = [];
+    const seen = new Set<string>();
+    for (const c of complexes) {
+      const val = c.name.trim();
+      if (val && !seen.has(val.toLowerCase())) {
+        seen.add(val.toLowerCase());
+        opts.push({ label: `${c.short_name} — ${val}`, value: val });
+      }
+    }
+    for (const extra of extraCourtNames) {
+      const val = extra.trim();
+      if (val && !seen.has(val.toLowerCase())) {
+        seen.add(val.toLowerCase());
+        opts.push({ label: val, value: val });
+      }
+    }
+    return opts;
+  }, [complexes, extraCourtNames]);
 
   useEffect(() => {
     const q = searchParams.get("q");
@@ -61,25 +92,58 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
 
   useEffect(() => {
     void getDistricts().then(setDistricts).catch(() => { });
+    void getEcourtsComplexes().then(setComplexes).catch(() => { });
   }, []);
 
   useEffect(() => {
     void runSearch();
   }, [selectedDate, latestFetch]);
 
-  async function runSearch() {
+  async function runSearch(overrides?: {
+    district?: string | undefined;
+    courtName?: string | undefined;
+    reset?: boolean;
+  }) {
     setLoading(true);
     try {
+      const activeLawyer = overrides?.reset ? "" : lawyerName;
+      const activeHall = overrides?.reset ? "" : courtHall;
+      const activeDistrict = overrides?.reset
+        ? undefined
+        : "district" in (overrides || {})
+        ? overrides?.district
+        : district;
+      const activeCourt = overrides?.reset
+        ? undefined
+        : "courtName" in (overrides || {})
+        ? overrides?.courtName
+        : courtName;
+      const activeQuery = overrides?.reset ? "" : query;
+
       const data = await searchCauseList({
         hearing_date: selectedDate,
-        lawyer_name: lawyerName || undefined,
-        court_hall: courtHall || undefined,
-        district: district || undefined,
-        court_name: courtName || undefined,
-        query: query || undefined,
+        lawyer_name: activeLawyer || undefined,
+        court_hall: activeHall || undefined,
+        district: activeDistrict || undefined,
+        court_name: activeCourt || undefined,
+        query: activeQuery || undefined,
       });
       setRecords(data);
       setMobilePage(1);
+
+      // Remember any non-complex court names (e.g. Telegram/manual uploads)
+      const extras = new Set<string>(extraCourtNames);
+      let changed = false;
+      for (const r of data) {
+        const cn = r.court_name?.trim();
+        if (cn && !extras.has(cn)) {
+          extras.add(cn);
+          changed = true;
+        }
+      }
+      if (changed) {
+        setExtraCourtNames(Array.from(extras).sort());
+      }
     } catch {
       message.error("Failed to search cause list records");
     } finally {
@@ -91,8 +155,9 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
     setLawyerName("");
     setCourtHall("");
     setDistrict(undefined);
-    setCourtName("");
+    setCourtName(undefined);
     setQuery("");
+    void runSearch({ reset: true });
   }
 
   const hasFilters = Boolean(
@@ -148,7 +213,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               placeholder="e.g. Manjunath"
               value={lawyerName}
               onChange={(e) => setLawyerName(e.target.value)}
-              onPressEnter={runSearch}
+              onPressEnter={() => void runSearch()}
               allowClear
               className="text-xs"
             />
@@ -162,7 +227,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               placeholder="e.g. SCCH12"
               value={courtHall}
               onChange={(e) => setCourtHall(e.target.value)}
-              onPressEnter={runSearch}
+              onPressEnter={() => void runSearch()}
               allowClear
               className="text-xs"
             />
@@ -176,7 +241,10 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               className="w-full text-xs"
               placeholder="All Districts"
               value={district}
-              onChange={(v) => setDistrict(v)}
+              onChange={(v) => {
+                setDistrict(v);
+                void runSearch({ district: v });
+              }}
               allowClear
               showSearch
               options={districts.map((d) => ({ label: d, value: d }))}
@@ -187,13 +255,18 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
               Court Name
             </label>
-            <Input
-              placeholder="e.g. Small Causes"
+            <Select
+              className="w-full text-xs"
+              placeholder="All Courts (CMM, Small Causes...)"
               value={courtName}
-              onChange={(e) => setCourtName(e.target.value)}
-              onPressEnter={runSearch}
+              onChange={(v) => {
+                setCourtName(v);
+                void runSearch({ courtName: v });
+              }}
               allowClear
-              className="text-xs"
+              showSearch
+              optionFilterProp="label"
+              options={courtOptions}
             />
           </div>
 
@@ -202,7 +275,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               type="primary"
               className="w-full bg-slate-900 hover:bg-slate-800 text-white text-xs h-[32px]"
               icon={<Search size={14} />}
-              onClick={runSearch}
+              onClick={() => void runSearch()}
             >
               Filter
             </Button>
@@ -225,7 +298,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             placeholder="Search by case number, petitioner, respondent, or judge..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onPressEnter={runSearch}
+            onPressEnter={() => void runSearch()}
             allowClear
             className="w-full sm:max-w-md text-xs"
           />

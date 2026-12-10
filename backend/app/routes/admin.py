@@ -1,8 +1,7 @@
-import hmac
 import re
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.config import settings
 from app.db import (
     delete_day_db,
@@ -14,13 +13,16 @@ from app.db import (
 )
 from app.security import (
     TOKEN_TTL_SECONDS,
+    constant_time_equals,
     create_admin_token,
     get_client_ip,
     get_login_lockout_state,
     is_admin_authenticated,
+    rate_limit,
     record_login_failure,
     record_login_success,
     require_admin,
+    revoke_admin_token,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -28,8 +30,8 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class AdminLoginRequest(BaseModel):
-    username: str = "admin"
-    password: str = ""
+    username: str = Field(default="admin", max_length=128)
+    password: str = Field(default="", max_length=128)
 
 
 def _format_wait(seconds: int) -> str:
@@ -50,8 +52,9 @@ def auth_status(
     """Report whether admin auth is enabled, authenticated, or temporarily locked out."""
     client_ip = get_client_ip(request)
     is_locked, retry_after, remaining = get_login_lockout_state(client_ip)
+    auth_required = settings.admin_auth_enabled or settings.is_production
     return {
-        "auth_required": settings.admin_auth_enabled,
+        "auth_required": auth_required,
         "authenticated": is_admin_authenticated(authorization=authorization, x_admin_key=x_admin_key),
         "locked": is_locked,
         "retry_after_seconds": retry_after,
@@ -60,9 +63,15 @@ def auth_status(
     }
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", dependencies=[Depends(rate_limit("admin_login", 20, 60))])
 def admin_login(payload: AdminLoginRequest, request: Request):
     """Authenticate an administrator with brute-force lockout protection."""
+    if settings.is_production and not settings.admin_auth_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin authentication is not configured for production.",
+        )
+
     client_ip = get_client_ip(request)
     if settings.admin_auth_enabled:
         is_locked, retry_after, _ = get_login_lockout_state(client_ip)
@@ -74,8 +83,8 @@ def admin_login(payload: AdminLoginRequest, request: Request):
             )
 
         expected_user = settings.admin_username.strip() or "admin"
-        user_ok = hmac.compare_digest(payload.username.strip(), expected_user)
-        pass_ok = hmac.compare_digest(payload.password, settings.admin_password.strip())
+        user_ok = constant_time_equals(payload.username.strip(), expected_user)
+        pass_ok = constant_time_equals(payload.password, settings.admin_password.strip())
         if not (user_ok and pass_ok):
             locked_now, lock_secs, remaining = record_login_failure(client_ip, payload.username.strip())
             if locked_now:
@@ -98,6 +107,15 @@ def admin_login(payload: AdminLoginRequest, request: Request):
         "token_type": "bearer",
         "expires_in": TOKEN_TTL_SECONDS,
     }
+
+
+@router.post("/auth/logout")
+def admin_logout(authorization: Optional[str] = Header(default=None)):
+    """Revoke the current bearer token on sign-out."""
+    revoked = False
+    if authorization and authorization.lower().startswith("bearer "):
+        revoked = revoke_admin_token(authorization[7:].strip())
+    return {"logged_out": True, "revoked": revoked}
 
 
 @router.get("/db/stats", dependencies=[Depends(require_admin)])

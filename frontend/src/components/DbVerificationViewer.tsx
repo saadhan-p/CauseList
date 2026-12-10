@@ -5,7 +5,6 @@ import {
   Modal,
   Pagination,
   Popconfirm,
-  Radio,
   Select,
   Table,
   Tag,
@@ -245,43 +244,17 @@ export function DbVerificationViewer() {
       </div>
 
       {/* Action Toolbar */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          {/* Table Switcher */}
-          <div className="flex items-center gap-2 flex-wrap max-w-full">
-            <span className="text-xs font-semibold text-slate-500 mr-1">Inspect Table:</span>
-            <div className="overflow-x-auto max-w-full pb-1">
-            <Radio.Group
-              value={selectedTable}
-              onChange={(e) => {
-                setSelectedTable(e.target.value);
-                setPage(1);
-              }}
-              size="small"
-              buttonStyle="solid"
-              className="whitespace-nowrap"
-            >
-              <Radio.Button value="causelist_records">
-                causelist_records ({tableCounts.causelist_records ?? 0})
-              </Radio.Button>
-              <Radio.Button value="daily_collections">
-                daily_collections ({tableCounts.daily_collections ?? 0})
-              </Radio.Button>
-              <Radio.Button value="channels">
-                channels ({tableCounts.channels ?? 0})
-              </Radio.Button>
-              <Radio.Button value="ingestion_runs">
-                ingestion_runs ({tableCounts.ingestion_runs ?? 0})
-              </Radio.Button>
-              <Radio.Button value="audit_logs">
-                audit_logs ({tableCounts.audit_logs ?? 0})
-              </Radio.Button>
-            </Radio.Group>
-            </div>
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-3.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <TableIcon size={14} className="text-slate-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Inspect Table
+            </span>
           </div>
 
-          {/* Action buttons: Refresh, Optimize, and Download */}
-          <div className="flex items-center gap-2">
+          {/* Action buttons: Refresh, Vacuum / Analyze, and Purge */}
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="small"
               icon={<RefreshCw size={13} className={loading ? "animate-spin" : ""} />}
@@ -336,6 +309,46 @@ export function DbVerificationViewer() {
               </Button>
             </Popconfirm>
           </div>
+        </div>
+
+        {/* Clean Wrapping Table Switcher Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100/80 p-1.5 rounded-xl border border-slate-200/70">
+          {[
+            { key: "causelist_records", label: "causelist_records" },
+            { key: "daily_collections", label: "daily_collections" },
+            { key: "channels", label: "channels" },
+            { key: "ingestion_runs", label: "ingestion_runs" },
+            { key: "audit_logs", label: "audit_logs" },
+          ].map((tbl) => {
+            const active = selectedTable === tbl.key;
+            const count = tableCounts[tbl.key] ?? 0;
+            return (
+              <button
+                key={tbl.key}
+                type="button"
+                onClick={() => {
+                  setSelectedTable(tbl.key);
+                  setPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${
+                  active
+                    ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                    : "bg-white/90 text-slate-600 border-slate-200/70 hover:bg-white hover:text-slate-900"
+                }`}
+              >
+                <span className="font-mono text-[11px]">{tbl.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono leading-none ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  {count.toLocaleString()}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Filters Bar for causelist_records */}

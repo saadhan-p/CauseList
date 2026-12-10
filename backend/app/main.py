@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 import logging
 from zoneinfo import ZoneInfo
@@ -8,7 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
 from app.db import check_db_health, get_engine, init_db
+from app.ecourts.auto_sync import auto_sync_scheduler_loop
+from app.ecourts.routes import router as ecourts_router
+from app.ecourts.storage import init_db as init_ecourts_db
 from app.routes.admin import router as admin_router
+from app.routes.analytics import router as analytics_router
 from app.routes.causelist import router as causelist_router
 from app.routes.channels import router as channels_router
 from app.routes.reports import router as reports_router
@@ -53,6 +57,7 @@ async def _daily_auto_fetch_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    init_ecourts_db()
     if settings.is_production and not settings.admin_auth_enabled:
         logger.warning(
             "APP_ENV=production is set without ADMIN_PASSWORD — admin endpoints are unprotected!"
@@ -60,20 +65,20 @@ async def lifespan(_app: FastAPI):
     scheduler_task: asyncio.Task | None = None
     if settings.auto_fetch_enabled:
         scheduler_task = asyncio.create_task(_daily_auto_fetch_loop())
+    ecourts_sync_task = asyncio.create_task(auto_sync_scheduler_loop())
     try:
         yield
     finally:
-        if scheduler_task is not None:
-            scheduler_task.cancel()
-            try:
-                await scheduler_task
-            except asyncio.CancelledError:
-                pass
+        for task in (scheduler_task, ecourts_sync_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
 
 app = FastAPI(
-    title="Karnataka Judiciary Cause List API",
-    description="Aggregates and searches Karnataka court cause lists from configured Telegram channels.",
+    title="EasyCourts API",
+    description="Aggregates, scrapes, and searches Bengaluru & Karnataka court cause lists and case statuses.",
     version="1.0.0",
     lifespan=lifespan,
     docs_url=None if settings.is_production else "/docs",
@@ -84,8 +89,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 
@@ -95,6 +100,13 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/api/admin/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    if settings.is_production:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
     return response
 
 
@@ -109,6 +121,8 @@ app.include_router(channels_router)
 app.include_router(causelist_router)
 app.include_router(reports_router)
 app.include_router(admin_router)
+app.include_router(ecourts_router)
+app.include_router(analytics_router)
 
 
 @app.get("/health")

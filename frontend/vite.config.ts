@@ -23,16 +23,16 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: Number(process.env.VITE_PORT) || 5174,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8000",
+        target: process.env.VITE_API_TARGET || "http://127.0.0.1:8001",
         changeOrigin: true,
         timeout: 300000,
         proxyTimeout: 300000,
       },
       "/health": {
-        target: "http://127.0.0.1:8000",
+        target: process.env.VITE_API_TARGET || "http://127.0.0.1:8001",
         changeOrigin: true,
       },
     },

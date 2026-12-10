@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -64,6 +64,10 @@ class FetchCauseListRequest(BaseModel):
     hearing_date: str
     channels: Optional[List[str]] = None
     use_demo_if_unconfigured: bool = True
+    source: Literal["telegram", "ecourts", "auto", "both"] = "telegram"
+    complex_key: str = "all"
+    full_scan: bool = False
+    resume: bool = True
 
 
 class FetchCauseListResponse(BaseModel):
@@ -131,6 +135,11 @@ class LawyerReportItem(BaseModel):
     cases: List[CauseListRecord]
 
 
+class FrequentLawyerItem(BaseModel):
+    lawyer_name: str
+    total_cases: int
+
+
 class CourtHallReportItem(BaseModel):
     court_hall: str
     court_name: str
@@ -155,8 +164,8 @@ class ProcessMemoItem(BaseModel):
 
 
 class ProcessMemoBatchRequest(BaseModel):
-    lawyer_name: str = ""
-    hearing_date: str = ""
-    items: List[ProcessMemoItem]
+    lawyer_name: str = Field(default="", max_length=200)
+    hearing_date: str = Field(default="", max_length=32)
+    items: List[ProcessMemoItem] = Field(..., max_length=100)
 
 

@@ -31,7 +31,9 @@ class Settings(BaseModel):
     auth_secret: str = os.getenv("AUTH_SECRET", "")
     admin_max_login_attempts: int = max(1, int(os.getenv("ADMIN_MAX_LOGIN_ATTEMPTS", "5")))
     admin_login_lockout_seconds: int = max(30, int(os.getenv("ADMIN_LOGIN_LOCKOUT_SECONDS", "900")))
+    trust_proxy_headers: bool = os.getenv("TRUST_PROXY_HEADERS", "false").lower() in ("1", "true", "yes")
     max_upload_mb: int = int(os.getenv("MAX_UPLOAD_MB", "25"))
+    max_bulk_rows: int = max(1, int(os.getenv("MAX_BULK_ROWS", "500")))
 
     auto_fetch_enabled: bool = os.getenv("AUTO_FETCH_ENABLED", "false").lower() in ("1", "true", "yes")
     auto_fetch_hour: int = int(os.getenv("AUTO_FETCH_HOUR", "8"))
@@ -49,11 +51,9 @@ class Settings(BaseModel):
 
     @property
     def cors_origins(self) -> List[str]:
-        origins = [
-            self.frontend_url.strip(),
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-        ]
+        origins = [self.frontend_url.strip()]
+        if not self.is_production:
+            origins.extend(["http://localhost:5173", "http://127.0.0.1:5173"])
         if self.cors_origins_raw.strip():
             origins.extend(o.strip() for o in self.cors_origins_raw.split(",") if o.strip())
         # Preserve order while deduplicating

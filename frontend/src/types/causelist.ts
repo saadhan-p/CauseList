@@ -88,6 +88,11 @@ export interface LawyerReportItem {
   cases: CauseListRecord[];
 }
 
+export interface FrequentLawyerItem {
+  lawyer_name: string;
+  total_cases: number;
+}
+
 export interface CourtHallReportItem {
   court_hall: string;
   court_name: string;
@@ -210,6 +215,134 @@ export interface ProcessMemoBatchRequest {
   items: ProcessMemoItem[];
 }
 
+export type CollectionSource = "auto" | "ecourts" | "telegram" | "both";
+
+export interface EcourtsComplexInfo {
+  key: string;
+  name: string;
+  short_name: string;
+  complex_code: string;
+  entry_count: number;
+  judge_count: number;
+}
+
+export interface EcourtsCachedDate {
+  date: string;
+  ecourts_date: string;
+  count: number;
+}
+
+export interface EcourtsComplexBoardStats {
+  key: string;
+  short_name: string;
+  total: number;
+  done: number;
+  pending: number;
+  failed: number;
+  rows_synced: number;
+}
+
+export interface EcourtsSyncBoardsResponse {
+  causelist_date: string;
+  total: number;
+  done: number;
+  pending: number;
+  failed: number;
+  rows_synced: number;
+  by_complex: EcourtsComplexBoardStats[];
+  failed_boards: {
+    complex_key: string;
+    est_code: string;
+    court_no: string;
+    court_name?: string | null;
+    list_type: string;
+    error?: string | null;
+    updated_at?: string | null;
+  }[];
+}
+
+export interface EcourtsAutoSyncActiveJob {
+  job_id: string;
+  status: string;
+  target_date: string;
+  complex_key: string;
+  completed_complexes: number;
+  total_complexes: number;
+  current_complex?: string | null;
+  completed_boards: number;
+  total_boards: number;
+  current_board?: string | null;
+  rows_synced: number;
+  elapsed_seconds?: number;
+  eta_seconds?: number | null;
+}
+
+export interface EcourtsAutoSyncStatus {
+  enabled: boolean;
+  run_time_ist: string;
+  complex_key: string;
+  full_scan: boolean;
+  target_day: "auto" | "today" | "tomorrow" | "custom";
+  run_date?: string | null;
+  target_date?: string | null;
+  auto_retry_enabled?: boolean;
+  retry_delay_minutes?: number;
+  pending_retry_at?: string | null;
+  pending_retry_target_date?: string | null;
+  last_retry_status?: string | null;
+  last_retry_at?: string | null;
+  last_run_date_ist?: string | null;
+  last_job_id?: string | null;
+  last_status?: string | null;
+  last_rows_synced?: number | null;
+  last_run_at?: string | null;
+  next_run_at?: string | null;
+  next_target_date?: string | null;
+  active_job?: EcourtsAutoSyncActiveJob | null;
+}
+
+export interface BulkEnrichRow {
+  case_number?: string | null;
+  case_type?: string | null;
+  registration_year?: string | null;
+  cnr_number?: string | null;
+  court_name?: string | null;
+  petitioner_name?: string | null;
+  respondent_name?: string | null;
+  advocate_names?: string | null;
+  previous_hearing_date?: string | null;
+  next_hearing_date?: string | null;
+  current_case_stage?: string | null;
+  case_status?: string | null;
+  retrieval_status?: string | null;
+  retrieval_error?: string | null;
+}
+
+export interface BulkEnrichJobStatus {
+  job_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  processed: number;
+  total: number;
+  retrieved_count: number;
+  cache_hits: number;
+  current_case?: string | null;
+  current_step?: string | null;
+  elapsed_seconds?: number | null;
+  eta_seconds?: number | null;
+  download_url?: string | null;
+  total_rows?: number;
+  rows?: BulkEnrichRow[];
+  error?: string | null;
+}
+
+export interface BulkReportItem {
+  job_id: string;
+  filename: string;
+  download_url: string;
+  size_bytes: number;
+  created_at: string;
+}
+
 export interface DbTableQueryResponse {
   table_name: string;
   total: number;
@@ -217,6 +350,47 @@ export interface DbTableQueryResponse {
   offset: number;
   columns: string[];
   rows: Record<string, any>[];
+}
+
+export interface TrafficDailyPoint {
+  date: string;
+  views: number;
+  unique_visitors: number;
+}
+
+export interface TrafficTopPageItem {
+  path: string;
+  label: string;
+  views: number;
+  unique_visitors: number;
+}
+
+export interface TrafficDeviceItem {
+  device: string;
+  views: number;
+  share_percent: number;
+}
+
+export interface TrafficReferrerItem {
+  referrer: string;
+  views: number;
+}
+
+export interface TrafficAnalyticsResponse {
+  days: number;
+  today_ist: string;
+  today_views: number;
+  today_unique_visitors: number;
+  week_views: number;
+  week_unique_visitors: number;
+  period_views: number;
+  period_unique_visitors: number;
+  all_time_views: number;
+  all_time_unique_visitors: number;
+  daily_series: TrafficDailyPoint[];
+  top_pages: TrafficTopPageItem[];
+  device_breakdown: TrafficDeviceItem[];
+  top_referrers: TrafficReferrerItem[];
 }
 
 

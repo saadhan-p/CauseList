@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+# Replace example domain below with your live production domain before submitting to Google Search Console
+Sitemap: https://easycourts.yourdomain.com/sitemap.xml

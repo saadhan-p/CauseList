@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-causelist}
       POSTGRES_USER: ${POSTGRES_USER:-causelist}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_in_production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in environment}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -26,10 +26,12 @@ services:
       - ./backend/.env
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-causelist}:${POSTGRES_PASSWORD:-changeme_in_production}@postgres:5432/${POSTGRES_DB:-causelist}
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-causelist}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in environment}@postgres:5432/${POSTGRES_DB:-causelist}
+      TRUST_PROXY_HEADERS: "true"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
     volumes:
       - telegram_sessions:/app/sessions
+      - ecourts_data:/app/ecourts_data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 15s
@@ -50,3 +52,4 @@ services:
 volumes:
   postgres_data:
   telegram_sessions:
+  ecourts_data:

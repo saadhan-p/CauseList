@@ -1,7 +1,7 @@
 import re
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.models import ChannelAccessType, ChannelConfig
 from app.parser.normalizer import KARNATAKA_DISTRICTS
 from app.security import require_admin
@@ -11,10 +11,10 @@ router = APIRouter(prefix="/api", tags=["channels"])
 
 
 class CreateChannelRequest(BaseModel):
-    name: str
-    username_or_link: str
-    district: str = ""
-    court_name: str = ""
+    name: str = Field(..., max_length=120)
+    username_or_link: str = Field(..., max_length=256)
+    district: str = Field(default="", max_length=80)
+    court_name: str = Field(default="", max_length=160)
     access_type: ChannelAccessType = ChannelAccessType.PUBLIC
 
 
@@ -30,7 +30,7 @@ def _normalize_channel_link(raw: str) -> str:
     return cleaned
 
 
-@router.get("/channels", response_model=List[ChannelConfig])
+@router.get("/channels", response_model=List[ChannelConfig], dependencies=[Depends(require_admin)])
 def list_channels():
     return channel_registry.list_channels()
 

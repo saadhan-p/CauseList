@@ -41,6 +41,7 @@ htmlcov/
 
 # Local temp & scratch directories
 backend/tmp/
+backend/ecourts_data/
 tmp/
 
 # Node / Frontend
