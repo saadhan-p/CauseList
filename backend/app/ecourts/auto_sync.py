@@ -11,12 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from app.ecourts.courts import get_court_complex
-from app.ecourts.cause_list_service import (
-    _CAUSELIST_SYNC_JOBS,
-    get_causelist_sync_job,
-    register_causelist_sync_job,
-    run_causelist_sync_job,
-)
 from app.ecourts.storage import (
     IST,
     get_auto_sync_config,
@@ -150,6 +144,8 @@ def should_run_auto_sync(config: dict[str, Any], now_ist: datetime | None = None
 
 
 def has_active_sync_job() -> bool:
+    from app.ecourts.cause_list_service import _CAUSELIST_SYNC_JOBS
+
     return any(
         job.get("status") in {"queued", "running"}
         for job in _CAUSELIST_SYNC_JOBS.values()
@@ -157,6 +153,8 @@ def has_active_sync_job() -> bool:
 
 
 def get_auto_sync_status_view(*, db_path: Path | None = None) -> dict[str, Any]:
+    from app.ecourts.cause_list_service import get_causelist_sync_job
+
     config = get_auto_sync_config(db_path=db_path)
     last_job_id = config.get("last_job_id")
     active_job = get_causelist_sync_job(last_job_id) if last_job_id else None
@@ -190,6 +188,8 @@ def prepare_auto_sync_job(
         custom_target_date=config.get("target_date"),
     )
     complex_key = config.get("complex_key") or "all"
+    from app.ecourts.cause_list_service import register_causelist_sync_job
+
     job_id = f"auto-{uuid.uuid4().hex[:6]}"
     job = register_causelist_sync_job(job_id, target_date, complex_key)
     specific_date = _parse_run_date(config.get("run_date")) if scheduled else None
@@ -219,6 +219,8 @@ async def execute_prepared_auto_sync_job(
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run a previously registered auto-sync job and persist its completion state."""
+    from app.ecourts.cause_list_service import run_causelist_sync_job
+
     async with _AUTO_SYNC_LOCK:
         result = await run_causelist_sync_job(
             job_id,
@@ -346,6 +348,8 @@ async def execute_pending_auto_retry(
         return {"status": "skipped", "reason": "no_errors", "target_date": target_date}
 
     async with _AUTO_SYNC_LOCK:
+        from app.ecourts.cause_list_service import register_causelist_sync_job, run_causelist_sync_job
+
         reset_count = reset_failed_sync_boards(
             target_date, None if complex_key == "all" else complex_key, db_path=db_path
         )
@@ -400,7 +404,7 @@ async def execute_pending_auto_retry(
         }
 
 
-async def auto_sync_scheduler_loop(poll_interval_seconds: float = 30.0) -> None:
+async def auto_sync_scheduler_loop(poll_interval_seconds: float = 60.0) -> None:
     """Background loop inside FastAPI lifespan that runs daily cause list syncs and delayed retries."""
     logger.info("Daily cause list auto-sync scheduler started.")
     try:

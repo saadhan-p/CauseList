@@ -25,6 +25,7 @@ class Settings(BaseModel):
     database_url: str = os.getenv(
         "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/causelist"
     )
+    live_database_url: str = os.getenv("LIVE_DATABASE_URL", "")
 
     admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
     admin_password: str = os.getenv("ADMIN_PASSWORD", "")
@@ -38,6 +39,10 @@ class Settings(BaseModel):
     auto_fetch_enabled: bool = os.getenv("AUTO_FETCH_ENABLED", "false").lower() in ("1", "true", "yes")
     auto_fetch_hour: int = int(os.getenv("AUTO_FETCH_HOUR", "8"))
     auto_fetch_minute: int = int(os.getenv("AUTO_FETCH_MINUTE", "0"))
+    enable_background_schedulers: bool = os.getenv(
+        "ENABLE_BACKGROUND_SCHEDULERS",
+        "false" if os.getenv("RENDER") else "true",
+    ).lower() in ("1", "true", "yes")
 
     temp_dir: Path = BASE_DIR / "tmp"
 

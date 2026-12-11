@@ -23,6 +23,8 @@ import type {
   FetchJobStatusResponse,
   FrequentLawyerItem,
   LawyerReportItem,
+  LivePushResponse,
+  LivePushStatusResponse,
   ProcessMemoBatchRequest,
   PurgeDaysResponse,
   SearchFilters,
@@ -502,6 +504,22 @@ export async function trackPageVisit(path: string, referrer?: string): Promise<v
 
 export async function getTrafficAnalytics(days = 14): Promise<TrafficAnalyticsResponse> {
   const { data } = await api.get("/api/admin/analytics/traffic", { params: { days } });
+  return data;
+}
+
+export async function getLivePushStatus(): Promise<LivePushStatusResponse> {
+  const { data } = await api.get("/api/admin/live-push/status");
+  return data;
+}
+
+export async function pushDateToLive(
+  hearingDate: string,
+  keepDays = 4
+): Promise<LivePushResponse> {
+  const { data } = await api.post("/api/admin/live-push", {
+    hearing_date: hearingDate,
+    keep_days: keepDays,
+  });
   return data;
 }
 

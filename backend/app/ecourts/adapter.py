@@ -8,12 +8,6 @@ import logging
 from typing import Callable, Dict, List, Optional, Tuple
 import uuid
 
-from app.ecourts.cause_list_service import (
-    get_causelist_sync_job,
-    normalize_causelist_date,
-    register_causelist_sync_job,
-    run_causelist_sync_job,
-)
 from app.ecourts.courts import get_court_complex, list_court_complexes
 from app.ecourts.storage import get_sync_board_progress, init_db, list_causelist_entries
 from app.models import (
@@ -30,7 +24,13 @@ ProgressCallback = Optional[Callable[[int, str, str, int, int, int], None]]
 
 def to_ecourts_date(raw_date: str) -> str:
     """Convert YYYY-MM-DD (or DD-MM-YYYY) to DD-MM-YYYY."""
-    return normalize_causelist_date(raw_date)
+    cleaned = raw_date.strip()
+    for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(cleaned, fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    raise ValueError(f"Invalid date '{raw_date}'. Expected DD-MM-YYYY or YYYY-MM-DD.")
 
 
 def to_iso_date(raw_date: str) -> str:
@@ -194,6 +194,12 @@ async def collect_from_ecourts(
     progress_cb: ProgressCallback = None,
 ) -> Tuple[List[CauseListRecord], List[ChannelResult], int, List[str]]:
     """Run live eCourts web scraping for hearing_date and map results to CauseListRecord."""
+    from app.ecourts.cause_list_service import (
+        get_causelist_sync_job,
+        register_causelist_sync_job,
+        run_causelist_sync_job,
+    )
+
     ec_date = to_ecourts_date(hearing_date)
     job_id = f"ec-{uuid.uuid4().hex[:8]}"
     register_causelist_sync_job(job_id, ec_date, complex_key, resume=resume)

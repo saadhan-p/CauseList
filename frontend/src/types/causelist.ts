@@ -393,4 +393,16 @@ export interface TrafficAnalyticsResponse {
   top_referrers: TrafficReferrerItem[];
 }
 
+export interface LivePushStatusResponse {
+  configured: boolean;
+  is_production: boolean;
+}
+
+export interface LivePushResponse {
+  pushed: { hearing_date: string; records: number }[];
+  skipped: string[];
+  pruned_dates: string[];
+  live_dates_remaining: { hearing_date: string; count: number }[];
+}
+
 

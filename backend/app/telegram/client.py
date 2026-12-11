@@ -1,15 +1,19 @@
 from pathlib import Path
-from typing import Optional
-from telethon import TelegramClient
+from typing import TYPE_CHECKING, Optional
 from app.config import BASE_DIR, settings
+
+if TYPE_CHECKING:
+    from telethon import TelegramClient
 
 
 def get_session_path() -> Path:
     return BASE_DIR / f"{settings.telegram_session_name}.session"
 
 
-async def create_telegram_client() -> TelegramClient:
+async def create_telegram_client() -> "TelegramClient":
     """Create and connect an authorized Telethon client."""
+    from telethon import TelegramClient
+
     if not settings.telegram_configured:
         raise RuntimeError(
             "Telegram API credentials are not configured. Set TELEGRAM_API_ID and TELEGRAM_API_HASH in backend/.env."

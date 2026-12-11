@@ -19,6 +19,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  CloudUpload,
   Database,
   ExternalLink,
   Globe,
@@ -57,11 +58,13 @@ import {
   getEcourtsComplexes,
   getEcourtsSyncBoards,
   getFetchCauseListStatus,
+  getLivePushStatus,
   getStoredCollection,
   getStoredDates,
   importEcourtsCachedDate,
   loginAdmin,
   logoutAdmin,
+  pushDateToLive,
   purgeOldDays,
   retryFailedEcourtsBoards,
   retrySingleEcourtsBoard,
@@ -77,6 +80,7 @@ import type {
   EcourtsComplexInfo,
   FetchCauseListResponse,
   FetchJobStatusResponse,
+  LivePushStatusResponse,
 } from "../types/causelist";
 
 interface DashboardProps {
@@ -107,6 +111,8 @@ export function Dashboard({
   const [syncRefreshTick, setSyncRefreshTick] = useState<number>(0);
   const [failedBoardsCount, setFailedBoardsCount] = useState<number>(0);
   const [importingCached, setImportingCached] = useState(false);
+  const [livePushStatus, setLivePushStatus] = useState<LivePushStatusResponse | null>(null);
+  const [pushingLive, setPushingLive] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"overview" | "errors" | "database" | "traffic">("overview");
   const [keepDays, setKeepDays] = useState<number>(3);
@@ -217,18 +223,20 @@ export function Dashboard({
 
   async function loadMetadata() {
     try {
-      const [ch, dist, dates, complexes, cachedDates] = await Promise.all([
+      const [ch, dist, dates, complexes, cachedDates, pushStatus] = await Promise.all([
         getChannels(),
         getDistricts(),
         getStoredDates(),
         getEcourtsComplexes().catch(() => []),
         getEcourtsCachedDates().catch(() => []),
+        getLivePushStatus().catch(() => null),
       ]);
       setChannels(ch);
       setDistricts(dist);
       setStoredDates(dates);
       setEcourtsComplexes(complexes);
       setEcourtsCachedDates(cachedDates);
+      setLivePushStatus(pushStatus);
     } catch {
       message.error("Failed to load channel feeds or districts.");
     }
@@ -246,6 +254,31 @@ export function Dashboard({
       message.error(`Failed to import cached eCourts data for ${dateStr}`);
     } finally {
       setImportingCached(false);
+    }
+  }
+
+  async function handlePushToLive() {
+    if (!livePushStatus?.configured) {
+      message.warning(
+        "Add LIVE_DATABASE_URL (your Prisma Postgres Direct TCP URL) to backend/.env and restart the local backend first."
+      );
+      return;
+    }
+    if (!storedDates.includes(selectedDate)) {
+      message.warning(`No saved cases locally for ${selectedDate}. Fetch or load ${selectedDate} first.`);
+      return;
+    }
+    setPushingLive(true);
+    try {
+      const res = await pushDateToLive(selectedDate, 4);
+      const count = res.pushed[0]?.records ?? 0;
+      const prunedNote =
+        res.pruned_dates.length > 0 ? ` (pruned ${res.pruned_dates.length} old live day(s))` : "";
+      message.success(`Pushed ${count.toLocaleString()} cases for ${selectedDate} to live DB${prunedNote}`);
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || "Failed to push date to live database.");
+    } finally {
+      setPushingLive(false);
     }
   }
 
@@ -1092,6 +1125,26 @@ export function Dashboard({
                 >
                   <Button icon={<UploadIcon size={14} />}>Upload Document (PDF / Excel)</Button>
                 </Upload>
+
+                {!livePushStatus?.is_production && (
+                  <Button
+                    icon={<CloudUpload size={14} />}
+                    loading={pushingLive}
+                    onClick={() => void handlePushToLive()}
+                    className={
+                      livePushStatus?.configured
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold"
+                        : "border-slate-200 text-slate-500 hover:text-slate-800"
+                    }
+                    title={
+                      livePushStatus?.configured
+                        ? `Push ${selectedDate} from local DB directly to live Prisma Postgres`
+                        : "Set LIVE_DATABASE_URL in backend/.env to enable 1-click push to live Prisma DB"
+                    }
+                  >
+                    Push {selectedDate} to Live DB
+                  </Button>
+                )}
 
                 {storedDates.includes(selectedDate) && (
                   <Popconfirm

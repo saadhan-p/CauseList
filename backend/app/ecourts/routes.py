@@ -11,26 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from app.ecourts.adapter import to_iso_date
-from app.ecourts.auto_sync import (
-    execute_prepared_auto_sync_job,
-    get_auto_sync_status_view,
-    has_active_sync_job,
-    prepare_auto_sync_job,
-    validate_complex_key,
-    validate_hhmm,
-    validate_optional_date,
-    validate_target_day,
-)
-from app.ecourts.bulk_case_service import (
-    EXPORTS_DIR,
-    build_sample_template_bytes,
-    clear_bulk_data,
-    enrich_cases_from_excel,
-    get_bulk_job,
-    list_bulk_reports,
-    register_queued_job,
-)
+from app.ecourts.adapter import to_ecourts_date, to_iso_date
 from app.ecourts.courts import get_court_complex, list_court_complexes
 from app.ecourts.storage import (
     get_causelist_dates,
@@ -41,11 +22,6 @@ from app.ecourts.storage import (
     reset_single_sync_board,
     resolve_path,
     save_auto_sync_config,
-)
-from app.ecourts.cause_list_service import (
-    normalize_causelist_date,
-    register_causelist_sync_job,
-    run_causelist_sync_job,
 )
 from app.config import settings
 from app.models import FetchCauseListResponse, FetchJobStatusResponse
@@ -136,7 +112,7 @@ def ecourts_sync_boards(
     complex_key: Optional[str] = Query(default=None),
 ) -> dict[str, Any]:
     try:
-        clean_date = normalize_causelist_date(date)
+        clean_date = to_ecourts_date(date)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     progress = get_sync_board_progress(clean_date, complex_key)
@@ -156,7 +132,7 @@ def ecourts_sync_boards(
 @router.post("/ecourts/retry-failed", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 def retry_failed_ecourts_boards(req: ImportCachedRequest) -> FetchJobStatusResponse:
     try:
-        clean_date = normalize_causelist_date(req.hearing_date)
+        clean_date = to_ecourts_date(req.hearing_date)
         clean_complex = (req.complex_key or "all").strip().lower()
         if clean_complex != "all":
             clean_complex = get_court_complex(clean_complex).key
@@ -176,7 +152,7 @@ def retry_failed_ecourts_boards(req: ImportCachedRequest) -> FetchJobStatusRespo
 @router.post("/ecourts/retry-board", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 def retry_single_ecourts_board(req: RetrySingleBoardRequest) -> FetchJobStatusResponse:
     try:
-        clean_date = normalize_causelist_date(req.hearing_date)
+        clean_date = to_ecourts_date(req.hearing_date)
         clean_complex = get_court_complex(req.complex_key).key
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -199,11 +175,21 @@ def retry_single_ecourts_board(req: RetrySingleBoardRequest) -> FetchJobStatusRe
 
 @router.get("/ecourts/auto-sync", dependencies=[Depends(require_admin)])
 def get_ecourts_auto_sync() -> dict[str, Any]:
+    from app.ecourts.auto_sync import get_auto_sync_status_view
+
     return get_auto_sync_status_view()
 
 
 @router.put("/ecourts/auto-sync", dependencies=[Depends(require_admin)])
 def update_ecourts_auto_sync(req: AutoSyncConfigUpdate) -> dict[str, Any]:
+    from app.ecourts.auto_sync import (
+        get_auto_sync_status_view,
+        validate_complex_key,
+        validate_hhmm,
+        validate_optional_date,
+        validate_target_day,
+    )
+
     try:
         clean_time = validate_hhmm(req.run_time_ist) if req.run_time_ist is not None else None
         clean_complex = validate_complex_key(req.complex_key) if req.complex_key is not None else None
@@ -237,6 +223,13 @@ def update_ecourts_auto_sync(req: AutoSyncConfigUpdate) -> dict[str, Any]:
 
 @router.post("/ecourts/auto-sync/run-now", dependencies=[Depends(require_admin)])
 def run_ecourts_auto_sync_now(background_tasks: BackgroundTasks) -> dict[str, Any]:
+    from app.ecourts.auto_sync import (
+        execute_prepared_auto_sync_job,
+        get_auto_sync_status_view,
+        has_active_sync_job,
+        prepare_auto_sync_job,
+    )
+
     if has_active_sync_job():
         raise HTTPException(status_code=409, detail="A cause list sync job is already running.")
     job, cfg = prepare_auto_sync_job(scheduled=False)
@@ -264,18 +257,24 @@ def get_cached_cases(limit: int = Query(default=100, ge=1, le=500)) -> dict[str,
 
 @router.delete("/cases/cache", dependencies=[Depends(require_admin)])
 def clear_cases_cache(clear_reports: bool = Query(default=True)) -> dict[str, Any]:
+    from app.ecourts.bulk_case_service import clear_bulk_data
+
     deleted = clear_bulk_data(clear_reports=clear_reports)
     return {"status": "cleared", **deleted}
 
 
 @router.get("/cases/bulk-reports", dependencies=[Depends(rate_limit("bulk_read", 60, 60))])
 def get_bulk_reports() -> dict[str, Any]:
+    from app.ecourts.bulk_case_service import list_bulk_reports
+
     reports = list_bulk_reports()
     return {"count": len(reports), "reports": reports}
 
 
 @router.get("/cases/bulk-template", dependencies=[Depends(rate_limit("bulk_read", 60, 60))])
 def download_bulk_template() -> Response:
+    from app.ecourts.bulk_case_service import build_sample_template_bytes
+
     return Response(
         content=build_sample_template_bytes(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -299,6 +298,8 @@ async def bulk_enrich_cases(
             status_code=413,
             detail=f"File too large. Maximum allowed upload size is {settings.max_upload_mb} MB.",
         )
+    from app.ecourts.bulk_case_service import enrich_cases_from_excel
+
     try:
         return await enrich_cases_from_excel(
             excel_bytes=content,
@@ -327,6 +328,8 @@ async def bulk_enrich_cases_async(
             status_code=413,
             detail=f"File too large. Maximum allowed upload size is {settings.max_upload_mb} MB.",
         )
+    from app.ecourts.bulk_case_service import enrich_cases_from_excel, register_queued_job
+
     job_id = uuid.uuid4().hex[:8]
     register_queued_job(job_id)
     background_tasks.add_task(
@@ -350,6 +353,8 @@ async def bulk_enrich_cases_async(
 def bulk_enrich_job_status(job_id: str) -> dict[str, Any]:
     if not _BULK_JOB_ID_PATTERN.fullmatch(job_id):
         raise HTTPException(status_code=400, detail="Invalid job ID format.")
+    from app.ecourts.bulk_case_service import get_bulk_job
+
     job = get_bulk_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -360,6 +365,8 @@ def bulk_enrich_job_status(job_id: str) -> dict[str, Any]:
 def download_enriched_excel(job_id: str) -> FileResponse:
     if not _BULK_JOB_ID_PATTERN.fullmatch(job_id):
         raise HTTPException(status_code=400, detail="Invalid job ID format.")
+    from app.ecourts.bulk_case_service import EXPORTS_DIR
+
     exports_root = resolve_path(EXPORTS_DIR).resolve()
     file_path = (exports_root / f"court_report_{job_id}.xlsx").resolve()
     if file_path.parent != exports_root or not file_path.exists():

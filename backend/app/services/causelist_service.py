@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 import uuid
 from app.config import settings
 from app.db import (
@@ -19,11 +19,12 @@ from app.models import (
     FetchCauseListResponse,
     FetchJobStatusResponse,
 )
-from app.ecourts.adapter import collect_from_ecourts, load_ecourts_records_from_sqlite
+from app.ecourts.adapter import collect_from_ecourts
 from app.parser.normalizer import deduplicate_records
 from app.services.demo_data import get_demo_causelist
 from app.telegram.channel_registry import channel_registry
-from app.telegram.collector import ProgressCallback, collect_from_channels
+
+ProgressCallback = Callable[[int, str, str, int, int, int], None]
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class CauseListService:
                 )
             ]
             return [], channel_results, 0, [reason], False
+
+        from app.telegram.collector import collect_from_channels
 
         raw_records, channel_results, docs_downloaded, warnings = await collect_from_channels(
             hearing_date=hearing_date,
@@ -235,6 +238,8 @@ class CauseListService:
         complex_key: str = "all",
     ) -> FetchCauseListResponse:
         """Import already-scraped entries for hearing_date from PostgreSQL causelist_entries into causelist_records."""
+        from app.ecourts.adapter import load_ecourts_records_from_sqlite
+
         raw_records, channel_results, docs_downloaded, warnings = load_ecourts_records_from_sqlite(
             hearing_date=hearing_date,
             complex_key=complex_key,

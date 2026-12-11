@@ -3,14 +3,8 @@ import re
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from app.config import settings
-from app.exporters.excel_exporter import export_records_to_excel
-from app.exporters.pdf_exporter import export_records_to_pdf
-from app.exporters.process_memo_exporter import (
-    generate_process_memo_pdf,
-    render_process_memo_preview_images,
-)
 from app.models import (
     CauseListRecord,
     DailySummaryResponse,
@@ -20,10 +14,7 @@ from app.models import (
     FetchJobStatusResponse,
     ProcessMemoBatchRequest,
 )
-from app.parser.excel_parser import parse_excel_causelist
-from app.parser.image_parser import extract_text_from_image
 from app.parser.normalizer import parse_text_causelist
-from app.parser.pdf_parser import parse_pdf_causelist
 from app.security import rate_limit, require_admin
 from app.services.causelist_service import causelist_service
 from app.services.search_service import filter_records
@@ -95,6 +86,8 @@ async def upload_causelist_file(
     warnings: List[str] = []
     try:
         if ext == ".pdf":
+            from app.parser.pdf_parser import parse_pdf_causelist
+
             records, warnings = parse_pdf_causelist(
                 file_path=tmp_path,
                 hearing_date=hearing_date,
@@ -104,6 +97,8 @@ async def upload_causelist_file(
                 default_court_name=court_name,
             )
         elif ext in {".xlsx", ".xls", ".csv"}:
+            from app.parser.excel_parser import parse_excel_causelist
+
             records = parse_excel_causelist(
                 file_path=tmp_path,
                 hearing_date=hearing_date,
@@ -113,6 +108,8 @@ async def upload_causelist_file(
                 default_court_name=court_name,
             )
         elif ext in {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".bmp"}:
+            from app.parser.image_parser import extract_text_from_image
+
             ocr_text, _ = extract_text_from_image(content)
             records = parse_text_causelist(
                 raw_text=ocr_text,
@@ -141,7 +138,7 @@ def get_stored_collection(hearing_date: str = Query(...)):
     return causelist_service.get_collection(hearing_date)
 
 
-@router.get("/causelist/search", response_model=List[CauseListRecord], dependencies=[Depends(rate_limit("search", 120, 60))])
+@router.get("/causelist/search", dependencies=[Depends(rate_limit("search", 120, 60))])
 def search_causelist(
     hearing_date: str = Query(...),
     lawyer_name: Optional[str] = Query(None),
@@ -157,7 +154,7 @@ def search_causelist(
         district=district,
         court_name=court_name,
     )
-    return filter_records(
+    filtered = filter_records(
         records=records,
         lawyer_name=lawyer_name,
         court_hall=court_hall,
@@ -167,6 +164,7 @@ def search_causelist(
         sort_by=sort_by,
         sort_order=sort_order,
     )
+    return JSONResponse(content=[r.model_dump() for r in filtered])
 
 
 @router.get("/causelist/summary", response_model=DailySummaryResponse)
@@ -182,6 +180,8 @@ def get_summary(hearing_date: str = Query(...)):
 
 @router.post("/export/excel", dependencies=[Depends(rate_limit("export", 30, 60))])
 def export_excel(payload: ExportRequest):
+    from app.exporters.excel_exporter import export_records_to_excel
+
     records = filter_records(
         records=causelist_service.get_records(payload.hearing_date),
         lawyer_name=payload.lawyer_name,
@@ -200,6 +200,8 @@ def export_excel(payload: ExportRequest):
 
 @router.post("/export/pdf", dependencies=[Depends(rate_limit("export", 30, 60))])
 def export_pdf(payload: ExportRequest):
+    from app.exporters.pdf_exporter import export_records_to_pdf
+
     records = filter_records(
         records=causelist_service.get_records(payload.hearing_date),
         lawyer_name=payload.lawyer_name,
@@ -236,6 +238,8 @@ def export_process_memo(payload: ProcessMemoBatchRequest):
     """Generate filled Process Memo PDF pages for one or more individual cases."""
     if not payload.items:
         raise HTTPException(status_code=400, detail="At least one case form item is required.")
+    from app.exporters.process_memo_exporter import generate_process_memo_pdf
+
     pdf_bytes = generate_process_memo_pdf(payload.items)
     safe_lawyer = "".join(c if c.isalnum() else "_" for c in (payload.lawyer_name or "lawyer")).strip("_") or "lawyer"
     date_part = "".join(c if c.isalnum() or c in "-_" else "_" for c in (payload.hearing_date or "memo")).strip("_") or "memo"
@@ -253,6 +257,8 @@ def preview_process_memo(payload: ProcessMemoBatchRequest):
         raise HTTPException(status_code=400, detail="At least one case form item is required.")
     if len(payload.items) > 50:
         raise HTTPException(status_code=400, detail="Preview supports at most 50 cases per request.")
+    from app.exporters.process_memo_exporter import render_process_memo_preview_images
+
     total_pages, preview_pages = render_process_memo_preview_images(payload.items[:25])
     return {
         "total_pages": total_pages,

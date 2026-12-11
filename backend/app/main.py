@@ -9,7 +9,6 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
 from app.db import check_db_health, get_engine, init_db
-from app.ecourts.auto_sync import auto_sync_scheduler_loop
 from app.ecourts.routes import router as ecourts_router
 from app.ecourts.storage import init_db as init_ecourts_db
 from app.routes.admin import router as admin_router
@@ -64,9 +63,13 @@ async def lifespan(_app: FastAPI):
             "APP_ENV=production is set without ADMIN_PASSWORD — admin endpoints are unprotected!"
         )
     scheduler_task: asyncio.Task | None = None
-    if settings.auto_fetch_enabled:
-        scheduler_task = asyncio.create_task(_daily_auto_fetch_loop())
-    ecourts_sync_task = asyncio.create_task(auto_sync_scheduler_loop())
+    ecourts_sync_task: asyncio.Task | None = None
+    if settings.enable_background_schedulers:
+        if settings.auto_fetch_enabled:
+            scheduler_task = asyncio.create_task(_daily_auto_fetch_loop())
+        from app.ecourts.auto_sync import auto_sync_scheduler_loop
+
+        ecourts_sync_task = asyncio.create_task(auto_sync_scheduler_loop())
     try:
         yield
     finally:

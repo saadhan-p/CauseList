@@ -2,15 +2,20 @@ import re
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from app.config import settings
 from app.db import (
     delete_day_db,
     get_db_stats,
+    get_engine,
+    init_db,
     list_audit_logs,
     purge_days_older_than_db,
     query_table,
     run_db_maintenance,
 )
+from app.services.live_push_service import normalize_pg_url, parse_target_date, push_dates_to_live
 from app.security import (
     TOKEN_TTL_SECONDS,
     constant_time_equals,
@@ -32,6 +37,11 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 class AdminLoginRequest(BaseModel):
     username: str = Field(default="admin", max_length=128)
     password: str = Field(default="", max_length=128)
+
+
+class LivePushRequest(BaseModel):
+    hearing_date: str = Field(..., max_length=16)
+    keep_days: int = Field(default=4, ge=0, le=30)
 
 
 def _format_wait(seconds: int) -> str:
@@ -172,3 +182,69 @@ def purge_old_days(keep_days: int = Query(3, ge=0, le=365)):
 def get_audit_logs(limit: int = Query(50, ge=1, le=200)):
     """Return persisted operational audit log entries."""
     return list_audit_logs(limit=limit)
+
+
+@router.get("/live-push/status", dependencies=[Depends(require_admin)])
+def live_push_status():
+    """Report whether LIVE_DATABASE_URL is configured on this local backend (without exposing credentials)."""
+    return {
+        "configured": bool(settings.live_database_url.strip()),
+        "is_production": settings.is_production,
+    }
+
+
+@router.post("/live-push", dependencies=[Depends(require_admin)])
+def trigger_live_push(payload: LivePushRequest):
+    """Push one locally stored hearing_date to LIVE_DATABASE_URL (Prisma Postgres)."""
+    if settings.is_production:
+        raise HTTPException(
+            status_code=400,
+            detail="Push to Live DB is only available from your local Admin Console.",
+        )
+
+    try:
+        iso_date = parse_target_date(payload.hearing_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    raw_live = settings.live_database_url.strip()
+    if not raw_live:
+        raise HTTPException(
+            status_code=400,
+            detail="LIVE_DATABASE_URL is not set in backend/.env. Add your Prisma Direct TCP URL there first.",
+        )
+
+    try:
+        target_url = normalize_pg_url(raw_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if target_url == settings.resolved_database_url:
+        raise HTTPException(
+            status_code=400,
+            detail="LIVE_DATABASE_URL matches local DATABASE_URL; refusing to push DB to itself.",
+        )
+
+    init_db()
+    target_engine = create_engine(target_url, pool_pre_ping=True, future=True)
+    try:
+        summary = push_dates_to_live(
+            get_engine(),
+            target_engine,
+            [iso_date],
+            keep_days=payload.keep_days,
+        )
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to connect or write to LIVE_DATABASE_URL. Verify your Prisma Postgres URL and network access.",
+        ) from exc
+    finally:
+        target_engine.dispose()
+
+    if not summary["pushed"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No local cases saved for {iso_date}. Fetch or load {iso_date} locally first.",
+        )
+    return summary

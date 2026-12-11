@@ -116,3 +116,24 @@ This split deployment runs completely free with **16 GB RAM** on the backend (av
    - Add **Environment Variable**:
      `VITE_API_BASE_URL=https://<your-hf-username>-<space-name>.hf.space` (no trailing slash).
    - Deploy, then confirm `FRONTEND_URL` and `CORS_ORIGINS` on Hugging Face match your live Vercel URL (`https://...vercel.app`).
+
+---
+
+## 6. Daily Local Scrape → Push to Live Prisma Postgres (Avoid Cloud Limits)
+
+If your cloud backend is on a free plan (e.g. Render Free 512 MB RAM + Prisma Postgres 500 MB storage), scrape locally on your Mac and push only the clean finished day to live Prisma Postgres:
+
+1. Add `LIVE_DATABASE_URL="postgres://..."` (your Prisma Postgres Direct TCP URL) inside `backend/.env`.
+2. Run **1 command** whenever you want to scrape and publish a day (defaults to `tomorrow` in IST):
+   ```bash
+   cd backend
+   ./scripts/run_daily_sync.sh
+   # or pick a specific date:
+   ./scripts/run_daily_sync.sh today
+   ./scripts/run_daily_sync.sh 2026-12-12
+   ```
+3. Already scraped locally in the UI and just want to push today + tomorrow to live Prisma without re-scraping?
+   ```bash
+   cd backend && ./venv/bin/python scripts/push_to_live.py
+   ```
+   By default `--keep-days 4` trims dates older than 4 days in the live cloud DB while leaving your local Mac PostgreSQL history untouched.

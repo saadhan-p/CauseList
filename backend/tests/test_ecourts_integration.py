@@ -282,10 +282,11 @@ def test_delayed_auto_retry_and_single_board_reset(monkeypatch):
 
 def test_bulk_enrich_accepts_case_num_column_alias(tmp_path, monkeypatch):
     import asyncio
+    from datetime import datetime
     import io
     import pandas as pd
     from app.ecourts.bulk_case_service import enrich_cases_from_excel
-    from app.ecourts.storage import upsert_case_record
+    from app.ecourts.storage import IST, upsert_case_record
 
     _setup_clean_test_db(monkeypatch)
     export_dir = tmp_path / "exports"
@@ -303,7 +304,7 @@ def test_bulk_enrich_accepts_case_num_column_alias(tmp_path, monkeypatch):
             "court_name": "Small Causes Court",
             "petitioner_name": "Alpha",
             "respondent_name": "Beta",
-            "last_retrieved_at": "2026-12-09T20:00:00+05:30",
+            "last_retrieved_at": datetime.now(IST).isoformat(timespec="seconds"),
             "retrieval_status": "Retrieved",
         },
     )
@@ -551,3 +552,141 @@ def test_traffic_analytics_tracking_and_admin_summary():
                 delete(PageViewModel).where(PageViewModel.created_at >= started_at)
             )
             session.commit()
+
+
+def test_push_to_live_script_syncs_and_prunes(tmp_path, monkeypatch):
+    import pytest
+    from datetime import datetime, timedelta
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from app.orm_models import (
+        Base,
+        CauseListRecordModel,
+        DailyCollectionModel,
+        IngestionRunModel,
+    )
+    from app.services.live_push_service import (
+        _IST,
+        normalize_pg_url,
+        parse_target_date,
+        push_dates_to_live,
+    )
+
+    with pytest.raises(ValueError, match="Direct TCP"):
+        normalize_pg_url("prisma+postgres://accelerate.prisma-data.net/?api_key=abc")
+    assert normalize_pg_url("postgres://u:p@db.prisma.io:5432/postgres") == (
+        "postgresql+psycopg://u:p@db.prisma.io:5432/postgres"
+    )
+    assert parse_target_date("12-12-2026") == "2026-12-12"
+
+    db = _setup_clean_test_db(monkeypatch)
+    target_engine = db.get_engine()
+
+    # Build an isolated local source DB containing a fresh date + an already-present stale live date
+    today_str = datetime.now(_IST).date().strftime("%Y-%m-%d")
+    stale_str = (datetime.now(_IST).date() - timedelta(days=10)).strftime("%Y-%m-%d")
+
+    with Session(target_engine) as dst:
+        dst.add(DailyCollectionModel(hearing_date=stale_str, is_complete=1))
+        dst.add(
+            CauseListRecordModel(
+                hearing_date=stale_str,
+                record_fingerprint="stale-fp-1",
+                district="Bengaluru",
+                case_number="OLD/1/2026",
+            )
+        )
+        dst.commit()
+
+    src_engine = create_engine(f"sqlite:///{tmp_path / 'local_src.db'}", future=True)
+    try:
+        Base.metadata.create_all(bind=src_engine)
+        with Session(src_engine) as src:
+            src.add(
+                DailyCollectionModel(
+                    hearing_date=today_str,
+                    is_complete=1,
+                    total_channels_checked=6,
+                    successful_channels=6,
+                )
+            )
+            src.add(
+                IngestionRunModel(
+                    hearing_date=today_str,
+                    channel_id="ecourts_cmm",
+                    channel_name="eCourts • CMM",
+                    district="Bengaluru",
+                    status="success",
+                    records_extracted=1,
+                )
+            )
+            src.add(
+                CauseListRecordModel(
+                    hearing_date=today_str,
+                    record_fingerprint="fresh-fp-1",
+                    district="Bengaluru",
+                    court_name="CMM Court Complex, Bangalore",
+                    court_hall="ACJM-1",
+                    case_number="CC/777/2026",
+                    petitioner="State",
+                    respondent="Accused",
+                    lawyer_name="PP",
+                )
+            )
+            src.commit()
+
+        summary = push_dates_to_live(src_engine, target_engine, [today_str], keep_days=4)
+        assert summary["pushed"] == [{"hearing_date": today_str, "records": 1}]
+        assert stale_str in summary["pruned_dates"]
+
+        # Re-pushing same date replaces idempotently without duplicates
+        summary2 = push_dates_to_live(src_engine, target_engine, [today_str], keep_days=4)
+        assert summary2["pushed"] == [{"hearing_date": today_str, "records": 1}]
+        assert summary2["live_dates_remaining"] == [{"hearing_date": today_str, "count": 1}]
+
+        with Session(target_engine) as dst:
+            stale_rows = dst.execute(
+                select(CauseListRecordModel).where(CauseListRecordModel.hearing_date == stale_str)
+            ).scalars().all()
+            assert stale_rows == []
+    finally:
+        src_engine.dispose()
+
+
+def test_admin_live_push_endpoints(monkeypatch):
+    from app.config import settings
+
+    _setup_clean_test_db(monkeypatch)
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "admin_password", "StrongTestPassword!99")
+    monkeypatch.setattr(settings, "live_database_url", "")
+
+    assert client.get("/api/admin/live-push/status").status_code == 401
+    assert client.post("/api/admin/live-push", json={"hearing_date": "2026-12-11"}).status_code == 401
+
+    login_res = client.post(
+        "/api/admin/auth/login",
+        json={"username": settings.admin_username, "password": "StrongTestPassword!99"},
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    status_res = client.get("/api/admin/live-push/status", headers=headers)
+    assert status_res.status_code == 200
+    assert status_res.json() == {"configured": False, "is_production": False}
+
+    missing_res = client.post(
+        "/api/admin/live-push",
+        json={"hearing_date": "2026-12-11"},
+        headers=headers,
+    )
+    assert missing_res.status_code == 400
+    assert "LIVE_DATABASE_URL" in missing_res.json()["detail"]
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    prod_res = client.post(
+        "/api/admin/live-push",
+        json={"hearing_date": "2026-12-11"},
+        headers=headers,
+    )
+    assert prod_res.status_code == 400
+    assert "local Admin Console" in prod_res.json()["detail"]

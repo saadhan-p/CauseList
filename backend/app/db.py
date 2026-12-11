@@ -2,8 +2,11 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import os
 import re
-from typing import Any, Dict, Iterator, List, Optional
+import threading
+import time
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 from sqlalchemy import Engine, create_engine, delete, func, inspect, or_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from app.config import settings
@@ -34,6 +37,19 @@ _ENGINES: Dict[str, Engine] = {}
 _SESSION_FACTORIES: Dict[str, sessionmaker[Session]] = {}
 _INITIALIZED_URLS: set[str] = set()
 
+_READ_CACHE_TTL_SEC = 60.0
+_MAX_CACHED_DATES = 4
+_CACHE_LOCK = threading.Lock()
+_RECORDS_CACHE: Dict[Tuple[str, str], Tuple[float, List[CauseListRecord]]] = {}
+_DATES_CACHE: Dict[str, Tuple[float, List[str]]] = {}
+
+
+def clear_read_cache() -> None:
+    """Clear in-memory DB read caches (after writes or in test resets)."""
+    with _CACHE_LOCK:
+        _RECORDS_CACHE.clear()
+        _DATES_CACHE.clear()
+
 
 def get_database_url() -> str:
     """Resolve the active PostgreSQL SQLAlchemy connection URL."""
@@ -47,9 +63,9 @@ def get_engine() -> Engine:
         engine = create_engine(
             url,
             pool_pre_ping=True,
-            pool_size=10,
-            max_overflow=20,
-            pool_recycle=1800,
+            pool_size=2,
+            max_overflow=3,
+            pool_recycle=300,
             future=True,
         )
         _ENGINES[url] = engine
@@ -109,7 +125,12 @@ def compute_record_fingerprint(rec: CauseListRecord, hearing_date: str) -> str:
 
 
 def _model_to_record(row: CauseListRecordModel) -> CauseListRecord:
-    return CauseListRecord(
+    raw_refs = row.source_references_json
+    if not raw_refs or raw_refs == "[]":
+        refs: List[SourceReference] = []
+    else:
+        refs = [SourceReference.model_construct(**ref) for ref in json.loads(raw_refs)]
+    return CauseListRecord.model_construct(
         hearing_date=row.hearing_date,
         district=row.district,
         court_name=row.court_name,
@@ -122,7 +143,7 @@ def _model_to_record(row: CauseListRecordModel) -> CauseListRecord:
         case_stage=row.case_stage,
         telegram_channel=row.telegram_channel,
         source_message_id=row.source_message_id,
-        source_references=[SourceReference(**ref) for ref in json.loads(row.source_references_json or "[]")],
+        source_references=refs,
         needs_verification=bool(row.needs_verification),
         verification_reason=row.verification_reason,
     )
@@ -272,6 +293,7 @@ def save_collection(
                 }),
             )
         )
+    clear_read_cache()
 
 
 def load_records(
@@ -279,6 +301,18 @@ def load_records(
     district: Optional[str] = None,
     court_name: Optional[str] = None,
 ) -> List[CauseListRecord]:
+    use_cache = not os.getenv("PYTEST_CURRENT_TEST")
+    db_key = get_database_url()
+    cache_key = (db_key, hearing_date)
+    now_mono = time.monotonic()
+
+    if use_cache:
+        with _CACHE_LOCK:
+            cached = _RECORDS_CACHE.get(cache_key)
+            if cached and (now_mono - cached[0]) < _READ_CACHE_TTL_SEC:
+                return cached[1]
+
+    has_narrow_filter = bool((district and district.strip()) or (court_name and court_name.strip()))
     with get_session() as session:
         stmt = select(CauseListRecordModel).where(CauseListRecordModel.hearing_date == hearing_date)
         if district and district.strip():
@@ -287,7 +321,15 @@ def load_records(
             stmt = stmt.where(CauseListRecordModel.court_name.ilike(f"%{court_name.strip()}%"))
         stmt = stmt.order_by(CauseListRecordModel.id.asc())
         rows = session.execute(stmt).scalars().all()
-    return [_model_to_record(row) for row in rows]
+    result = [_model_to_record(row) for row in rows]
+
+    if use_cache and not has_narrow_filter:
+        with _CACHE_LOCK:
+            if len(_RECORDS_CACHE) >= _MAX_CACHED_DATES and cache_key not in _RECORDS_CACHE:
+                oldest_key = min(_RECORDS_CACHE.items(), key=lambda item: item[1][0])[0]
+                _RECORDS_CACHE.pop(oldest_key, None)
+            _RECORDS_CACHE[cache_key] = (now_mono, result)
+    return result
 
 
 def load_collection(hearing_date: str) -> Optional[FetchCauseListResponse]:
@@ -319,11 +361,23 @@ def load_collection(hearing_date: str) -> Optional[FetchCauseListResponse]:
 
 
 def list_stored_dates() -> List[str]:
+    use_cache = not os.getenv("PYTEST_CURRENT_TEST")
+    db_key = get_database_url()
+    now_mono = time.monotonic()
+    if use_cache:
+        with _CACHE_LOCK:
+            cached = _DATES_CACHE.get(db_key)
+            if cached and (now_mono - cached[0]) < _READ_CACHE_TTL_SEC:
+                return list(cached[1])
     with get_session() as session:
         rows = session.execute(
             select(DailyCollectionModel.hearing_date).order_by(DailyCollectionModel.hearing_date.desc())
         ).scalars().all()
-    return list(rows)
+    dates = list(rows)
+    if use_cache:
+        with _CACHE_LOCK:
+            _DATES_CACHE[db_key] = (now_mono, dates)
+    return list(dates)
 
 
 def delete_day_db(hearing_date: str) -> Dict[str, Any]:
@@ -353,6 +407,7 @@ def delete_day_db(hearing_date: str) -> Dict[str, Any]:
                 )
             )
 
+    clear_read_cache()
     return {
         "hearing_date": hearing_date,
         "deleted_records": deleted_records,
@@ -401,6 +456,7 @@ def purge_days_older_than_db(keep_days: int = 3) -> Dict[str, Any]:
                 )
             )
 
+    clear_read_cache()
     return {
         "keep_days": keep_days,
         "cutoff_date": cutoff_date,
