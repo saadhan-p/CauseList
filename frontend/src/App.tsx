@@ -32,6 +32,8 @@ import {
 } from "react-router-dom";
 import { CauseList } from "./pages/CauseList";
 import { EasyCourtsLogo } from "./components/EasyCourtsLogo";
+import { MobileBottomNav, MobileHistoryButtons } from "./components/MobileBottomNav";
+import { useMobileHistory } from "./hooks/useMobileHistory";
 import { applyAdminSeo, applyRouteSeoAndTrack } from "./utils/seo";
 import {
   getAdminAuthStatus,
@@ -60,6 +62,7 @@ type AdminTabKey = "overview" | "fetch" | "errors" | "database" | "traffic";
 function PublicShell() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { canGoBack, canGoForward, goBack, goForward } = useMobileHistory();
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -198,11 +201,17 @@ function PublicShell() {
       {/* Public Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="min-h-14 bg-white border-b border-slate-200/80 px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5 sticky top-0 z-10">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MobileHistoryButtons
+              canGoBack={canGoBack}
+              canGoForward={canGoForward}
+              onBack={goBack}
+              onForward={goForward}
+            />
             <button
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-1.5 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white flex items-center justify-center cursor-pointer"
+              className="hidden md:flex lg:hidden p-1.5 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white items-center justify-center cursor-pointer"
             >
               <Menu size={17} />
             </button>
@@ -244,7 +253,7 @@ function PublicShell() {
           </div>
         </header>
 
-        <main className="p-3.5 sm:p-6 max-w-7xl w-full mx-auto flex-1">
+        <main className="p-3.5 sm:p-6 pb-20 md:pb-6 max-w-7xl w-full mx-auto flex-1">
           <Suspense
             fallback={
               <div className="py-20 flex items-center justify-center">
@@ -273,6 +282,39 @@ function PublicShell() {
             </Routes>
           </Suspense>
         </main>
+
+        <MobileBottomNav
+          items={[
+            {
+              key: "/",
+              label: "Cause List",
+              icon: <ListFilter size={16} />,
+              active: location.pathname === "/" || location.pathname === "/causelist",
+              onClick: () => navigate("/"),
+            },
+            {
+              key: "/reports",
+              label: "Analytics",
+              icon: <BarChart3 size={16} />,
+              active: location.pathname === "/reports",
+              onClick: () => navigate("/reports"),
+            },
+            {
+              key: "/excel-filler",
+              label: "Excel",
+              icon: <FileSpreadsheet size={16} />,
+              active: location.pathname === "/excel-filler",
+              onClick: () => navigate("/excel-filler"),
+            },
+            {
+              key: "more",
+              label: "Menu",
+              icon: <Menu size={16} />,
+              active: mobileNavOpen,
+              onClick: () => setMobileNavOpen(true),
+            },
+          ]}
+        />
       </div>
     </div>
   );
@@ -284,6 +326,7 @@ function PublicShell() {
  */
 function AdminShell() {
   const location = useLocation();
+  const { canGoBack, canGoForward, goBack, goForward } = useMobileHistory();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [latestFetch, setLatestFetch] = useState<FetchCauseListResponse | null>(null);
@@ -726,11 +769,17 @@ function AdminShell() {
       {/* Admin Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="min-h-14 bg-white border-b border-slate-200/80 px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-10">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MobileHistoryButtons
+              canGoBack={canGoBack}
+              canGoForward={canGoForward}
+              onBack={goBack}
+              onForward={goForward}
+            />
             <button
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open admin menu"
-              className="lg:hidden p-1.5 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white flex items-center justify-center cursor-pointer"
+              className="hidden md:flex lg:hidden p-1.5 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white items-center justify-center cursor-pointer"
             >
               <Menu size={17} />
             </button>
@@ -782,7 +831,7 @@ function AdminShell() {
           </div>
         </header>
 
-        <main className="p-3.5 sm:p-6 max-w-7xl w-full mx-auto flex-1">
+        <main className="p-3.5 sm:p-6 pb-20 md:pb-6 max-w-7xl w-full mx-auto flex-1">
           <Suspense
             fallback={
               <div className="py-20 flex items-center justify-center">
@@ -798,6 +847,46 @@ function AdminShell() {
             />
           </Suspense>
         </main>
+
+        <MobileBottomNav
+          items={[
+            {
+              key: "overview",
+              label: "Overview",
+              icon: <LayoutDashboard size={16} />,
+              active: rawTab === "overview",
+              onClick: () => selectAdminTab("overview"),
+            },
+            {
+              key: "fetch",
+              label: "Fetch",
+              icon: <RefreshCw size={16} />,
+              active: rawTab === "fetch",
+              onClick: () => selectAdminTab("fetch"),
+            },
+            {
+              key: "errors",
+              label: "Errors",
+              icon: <AlertTriangle size={16} />,
+              active: rawTab === "errors",
+              onClick: () => selectAdminTab("errors"),
+            },
+            {
+              key: "database",
+              label: "Database",
+              icon: <Database size={16} />,
+              active: rawTab === "database",
+              onClick: () => selectAdminTab("database"),
+            },
+            {
+              key: "traffic",
+              label: "Traffic",
+              icon: <Activity size={16} />,
+              active: rawTab === "traffic",
+              onClick: () => selectAdminTab("traffic"),
+            },
+          ]}
+        />
       </div>
 
       {/* Audit Log Modal */}

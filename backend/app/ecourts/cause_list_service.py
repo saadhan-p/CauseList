@@ -121,6 +121,14 @@ def register_causelist_sync_job(
 
 def get_causelist_sync_job(job_id: str) -> dict[str, Any] | None:
     job = _CAUSELIST_SYNC_JOBS.get(job_id)
+    if all_synced_rows and not was_cancelled:
+        try:
+            from src.cloud_push import push_causelist_rows
+
+            await asyncio.to_thread(push_causelist_rows, all_synced_rows)
+        except Exception as exc:
+            logger.warning("Cloud auto-push hook failed after causelist sync: %s", exc)
+
     return _public_sync_job(job) if job is not None else None
 
 
@@ -130,6 +138,14 @@ def cancel_causelist_sync_job(job_id: str) -> dict[str, Any] | None:
         return None
     if job.get("status") in {"queued", "running"}:
         job["cancel_requested"] = True
+    if all_synced_rows and not was_cancelled:
+        try:
+            from src.cloud_push import push_causelist_rows
+
+            await asyncio.to_thread(push_causelist_rows, all_synced_rows)
+        except Exception as exc:
+            logger.warning("Cloud auto-push hook failed after causelist sync: %s", exc)
+
     return _public_sync_job(job)
 
 
@@ -173,6 +189,7 @@ async def run_causelist_sync_job(
 
     errors: list[str] = []
     total_rows = 0
+    all_synced_rows: list[dict[str, Any]] = []
     token = _CURRENT_SYNC_JOB.set(job)
     try:
         for idx, cfg in enumerate(targets, start=1):
@@ -193,6 +210,7 @@ async def run_causelist_sync_job(
                     db_path=db_path,
                 )
                 total_rows += len(rows)
+                all_synced_rows.extend(rows)
                 job["rows_synced"] = total_rows
             except Exception as exc:
                 logger.exception("Failed live cause list sync for %s (%s)", cfg.key, clean_date)
@@ -218,6 +236,14 @@ async def run_causelist_sync_job(
             "error": "; ".join(errors) if all_failed else None,
         }
     )
+    if all_synced_rows and not was_cancelled:
+        try:
+            from src.cloud_push import push_causelist_rows
+
+            await asyncio.to_thread(push_causelist_rows, all_synced_rows)
+        except Exception as exc:
+            logger.warning("Cloud auto-push hook failed after causelist sync: %s", exc)
+
     return _public_sync_job(job)
 
 

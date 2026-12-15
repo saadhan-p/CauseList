@@ -172,6 +172,8 @@ class EcourtsCauselistEntryModel(Base):
 
     __tablename__ = "causelist_entries"
     __table_args__ = (
+        Index("idx_causelist_date_complex", "causelist_date", "complex_key"),
+        Index("idx_causelist_case_number", "case_number"),
         Index("idx_causelist_lookup", "causelist_date", "complex_key", "court_hall", "case_number"),
         Index(
             "idx_causelist_board",

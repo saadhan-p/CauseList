@@ -15,13 +15,23 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  @media (max-width: 640px) {
+  @media (max-width: 767px) {
     .ant-modal {
       max-width: calc(100vw - 16px) !important;
       margin: 8px auto !important;
     }
     .ant-modal .ant-modal-content {
       padding: 16px !important;
+    }
+    .ant-card .ant-card-head {
+      padding: 12px 14px !important;
+    }
+    .ant-card .ant-card-body {
+      padding: 14px !important;
+    }
+    .ant-table-wrapper {
+      overflow-x: auto !important;
+      -webkit-overflow-scrolling: touch;
     }
   }
 }

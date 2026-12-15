@@ -1098,6 +1098,48 @@ async def enrich_cases_from_excel(
         retrieved_total = int((out_df["retrieval_status"] == "Retrieved").sum())
         elapsed_total = round(max(time.monotonic() - started_at, 0.0), 1)
 
+        try:
+            from src.cloud_push import push_case_records
+
+            retrieved_payloads = [
+                {
+                    "lookup_key": build_case_lookup_key(
+                        None,
+                        str(r.get("case_type") or ""),
+                        str(r.get("case_number") or ""),
+                        str(r.get("registration_year") or ""),
+                    ),
+                    "case_type": r.get("case_type"),
+                    "case_number_formatted": r.get("case_number"),
+                    "registration_year": r.get("registration_year"),
+                    "cnr_number": r.get("cnr_number"),
+                    "court_name": r.get("court_name"),
+                    "filing_number": r.get("filing_number"),
+                    "filing_date": r.get("filing_date"),
+                    "registration_date": r.get("registration_date"),
+                    "petitioner_name": r.get("petitioner_name"),
+                    "respondent_name": r.get("respondent_name"),
+                    "advocate_names": r.get("advocate_names"),
+                    "previous_hearing_date": r.get("previous_hearing_date"),
+                    "next_hearing_date": r.get("next_hearing_date"),
+                    "current_case_stage": r.get("current_case_stage"),
+                    "case_status": r.get("case_status"),
+                    "disposal_date": r.get("disposal_date"),
+                    "case_history": r.get("case_history"),
+                    "acts_and_sections": r.get("acts_and_sections"),
+                    "orders_and_judgments": r.get("orders_and_judgments"),
+                    "last_retrieved_at": r.get("last_retrieved_at"),
+                    "retrieval_status": r.get("retrieval_status"),
+                    "retrieval_error": r.get("retrieval_error"),
+                }
+                for r in rows_records
+                if r.get("retrieval_status") == "Retrieved"
+            ]
+            if retrieved_payloads:
+                await asyncio.to_thread(push_case_records, retrieved_payloads)
+        except Exception as exc:
+            logger.warning("Cloud auto-push hook failed after bulk enrichment: %s", exc)
+
         result = {
             "job_id": active_job_id,
             "total_rows": len(out_df),
