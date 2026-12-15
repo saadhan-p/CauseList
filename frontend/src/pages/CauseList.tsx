@@ -549,10 +549,11 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             {
               title: "Stage",
               dataIndex: "case_stage",
+              width: 150,
               sorter: (a, b) => (a.case_stage || "").localeCompare(b.case_stage || ""),
               render: (v) =>
                 v ? (
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                  <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-100 max-w-[180px] truncate">
                     {v}
                   </span>
                 ) : (

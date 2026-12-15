@@ -27,7 +27,10 @@ interface GroupedCourtHall {
   courtHall: string;
   stages: {
     stage: string;
-    cases: string[];
+    petitioners: {
+      petitioner: string;
+      cases: string[];
+    }[];
   }[];
   totalCases: number;
 }
@@ -117,11 +120,12 @@ export function LawyerCauseListModal({
 
   // Group records by Court Hall, then by Case Stage
   const groupedData: GroupedCourtHall[] = useMemo(() => {
-    const map = new Map<string, Map<string, string[]>>();
+    const map = new Map<string, Map<string, Map<string, string[]>>>();
 
     for (const rec of matchedRecords) {
       const hall = rec.court_hall?.trim() || "General Court Hall";
       const stage = rec.case_stage?.trim() || "General Hearing";
+      const petitioner = rec.petitioner?.trim() || "-";
       const caseNumber = rec.case_number?.trim() || "Unnumbered";
 
       if (!map.has(hall)) {
@@ -129,18 +133,26 @@ export function LawyerCauseListModal({
       }
       const stageMap = map.get(hall)!;
       if (!stageMap.has(stage)) {
-        stageMap.set(stage, []);
+        stageMap.set(stage, new Map());
       }
-      stageMap.get(stage)!.push(caseNumber);
+      const petitionerMap = stageMap.get(stage)!;
+      if (!petitionerMap.has(petitioner)) {
+        petitionerMap.set(petitioner, []);
+      }
+      petitionerMap.get(petitioner)!.push(caseNumber);
     }
 
     const result: GroupedCourtHall[] = [];
     for (const [courtHall, stageMap] of map.entries()) {
-      const stages: { stage: string; cases: string[] }[] = [];
+      const stages: GroupedCourtHall["stages"] = [];
       let total = 0;
-      for (const [stage, cases] of stageMap.entries()) {
-        stages.push({ stage, cases });
-        total += cases.length;
+      for (const [stage, petitionerMap] of stageMap.entries()) {
+        const petitioners: { petitioner: string; cases: string[] }[] = [];
+        for (const [petitioner, cases] of petitionerMap.entries()) {
+          petitioners.push({ petitioner, cases });
+          total += cases.length;
+        }
+        stages.push({ stage, petitioners });
       }
       result.push({ courtHall, stages, totalCases: total });
     }
@@ -158,7 +170,10 @@ export function LawyerCauseListModal({
       text += `Court Hall: ${hallGroup.courtHall}\n\n`;
       for (const stageGroup of hallGroup.stages) {
         text += `Case Stage (${stageGroup.stage}):\n`;
-        text += `${stageGroup.cases.join(", ")}\n\n`;
+        for (const petGroup of stageGroup.petitioners) {
+          text += `${petGroup.petitioner}:\n${petGroup.cases.join(", ")}\n`;
+        }
+        text += `\n`;
       }
       text += `\n`;
     }
@@ -217,8 +232,17 @@ export function LawyerCauseListModal({
                     <div className="text-xs font-semibold text-slate-700 capitalize">
                       Case Stage ({stageGroup.stage.toLowerCase()}):
                     </div>
-                    <div className="text-xs text-slate-800 leading-relaxed font-mono bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
-                      {stageGroup.cases.join(", ")}
+                    <div className="bg-slate-50/70 p-2.5 rounded-lg border border-slate-100 space-y-2">
+                      {stageGroup.petitioners.map((petGroup) => (
+                        <div key={petGroup.petitioner} className="space-y-0.5">
+                          <div className="text-[11px] font-bold text-slate-900">
+                            {petGroup.petitioner}
+                          </div>
+                          <div className="text-xs text-slate-800 leading-relaxed font-mono">
+                            {petGroup.cases.join(", ")}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 ))}
