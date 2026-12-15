@@ -34,7 +34,12 @@ from app.ecourts.courts import (
     get_court_complex,
     list_court_complexes,
 )
-from app.ecourts.solver import call_with_retry, get_captcha_solver, polite_delay
+from app.ecourts.solver import (
+    call_with_retry,
+    get_captcha_solver,
+    get_max_concurrent_boards,
+    polite_delay,
+)
 from app.ecourts.storage import (
     export_causelist_complex_json,
     get_sync_board_progress,
@@ -173,6 +178,8 @@ async def run_causelist_sync_job(
         for idx, cfg in enumerate(targets, start=1):
             if job.get("cancel_requested"):
                 break
+            if idx > 1:
+                await polite_delay()
             job["current_complex"] = cfg.short_name
             job["completed_boards"] = 0
             job["total_boards"] = 0
@@ -489,8 +496,9 @@ def _normalize_courts(courts: Any) -> list[tuple[str, str]]:
 class _SessionState:
     """Tracks reusable eCourts session & establishment state within a complex run."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, force_reinit: bool = False) -> None:
         self.ready: bool = False
+        self.force_reinit: bool = force_reinit
         self.est_code: str | None = None
 
 
@@ -527,7 +535,10 @@ async def _fetch_board_entries(
     captcha_failures = 0
     for attempt in range(max_attempts):
         if not state.ready:
-            await client._init_session()
+            has_live_token = bool(getattr(client, "_app_token", ""))
+            if state.force_reinit or not has_live_token:
+                await client._init_session()
+                state.force_reinit = False
             await client._setup_court(
                 state_code=BENGALURU_STATE_CODE,
                 dist_code=BENGALURU_DISTRICT_CODE,
@@ -548,6 +559,8 @@ async def _fetch_board_entries(
         captcha = await client._solve_captcha()
         if not captcha:
             logger.debug("CAPTCHA attempt %d skipped (empty OCR decode)", attempt + 1)
+            if attempt + 1 < max_attempts:
+                await polite_delay(0.8, 1.5)
             continue
 
         try:
@@ -564,9 +577,15 @@ async def _fetch_board_entries(
             captcha_failures += 1
             if captcha_failures >= 2:
                 state.ready = False
+                state.force_reinit = True
+            if attempt + 1 < max_attempts:
+                await polite_delay(1.0, 2.0)
         except (MalformedResponseError, ServerError, httpx.HTTPError) as exc:
             last_error = exc
             state.ready = False
+            state.force_reinit = True
+            if attempt + 1 < max_attempts:
+                await polite_delay(1.0, 2.0)
 
     if last_error is not None:
         raise last_error
@@ -674,12 +693,20 @@ async def fetch_complex_causelist(
             active_job["total_boards"] = total_complex_boards
             active_job["completed_boards"] = already_done_count
 
-        session_state = _SessionState()
+        max_concurrent = get_max_concurrent_boards()
+        worker_count = min(max_concurrent, max(len(pending_boards), 1))
         board_started_at = time.monotonic()
+        completed_in_run = 0
+        state_lock = asyncio.Lock()
 
-        for step_idx, board in enumerate(pending_boards, start=1):
+        async def _process_board(
+            worker_client: DistrictCourtClient,
+            worker_session: _SessionState,
+            board: dict[str, Any],
+        ) -> None:
+            nonlocal completed_in_run
             if active_job and active_job.get("cancel_requested"):
-                break
+                return
             est_code = str(board["est_code"])
             court_no = str(board["court_no"])
             court_name = str(board.get("court_name") or "")
@@ -694,19 +721,17 @@ async def fetch_complex_causelist(
             try:
                 entries = await asyncio.wait_for(
                     _fetch_board_entries(
-                        client,
+                        worker_client,
                         complex_code=parsed_code,
                         est_code=est_code,
                         court_no=court_no,
                         court_name=court_name,
                         causelist_date=causelist_date,
                         civil=is_civil,
-                        session_state=session_state,
+                        session_state=worker_session,
                     ),
                     timeout=120.0,
                 )
-                if entries:
-                    discovered_active.add(board_key)
                 board_rows: list[dict[str, Any]] = []
                 for entry in entries:
                     row = _serialize_item(entry)
@@ -721,7 +746,6 @@ async def fetch_complex_causelist(
                     )
                     cleaned = clean_causelist_row(row, court_no, court_name)
                     board_rows.append(cleaned)
-                    collected_rows.append(cleaned)
 
                 save_causelist_board_rows(
                     causelist_date,
@@ -742,9 +766,14 @@ async def fetch_complex_causelist(
                     row_count=len(board_rows),
                     db_path=db_path,
                 )
+                async with state_lock:
+                    if entries:
+                        discovered_active.add(board_key)
+                    collected_rows.extend(board_rows)
             except (TimeoutError, CaptchaError, ServerError, httpx.HTTPError, ValueError, RuntimeError) as exc:
                 err_msg = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-                session_state.ready = False
+                worker_session.ready = False
+                worker_session.force_reinit = True
                 mark_sync_board(
                     causelist_date,
                     complex_cfg.key,
@@ -764,13 +793,56 @@ async def fetch_complex_causelist(
                     err_msg,
                 )
 
-            if active_job is not None:
-                done_now = already_done_count + step_idx
-                active_job["completed_boards"] = done_now
-                active_job["rows_synced"] = int(active_job.get("_base_rows_synced") or 0) + len(collected_rows)
-                elapsed_boards = max(time.monotonic() - board_started_at, 0.1)
-                remaining = len(pending_boards) - step_idx
-                active_job["eta_seconds"] = round((elapsed_boards / step_idx) * remaining, 1)
+            async with state_lock:
+                completed_in_run += 1
+                if active_job is not None:
+                    done_now = already_done_count + completed_in_run
+                    active_job["completed_boards"] = done_now
+                    active_job["rows_synced"] = int(active_job.get("_base_rows_synced") or 0) + len(collected_rows)
+                    elapsed_boards = max(time.monotonic() - board_started_at, 0.1)
+                    remaining = len(pending_boards) - completed_in_run
+                    active_job["eta_seconds"] = round((elapsed_boards / completed_in_run) * remaining, 1)
+
+        primary_session = _SessionState(force_reinit=not bool(getattr(client, "_app_token", "")))
+        if worker_count <= 1:
+            for board in pending_boards:
+                if active_job and active_job.get("cancel_requested"):
+                    break
+                await _process_board(client, primary_session, board)
+        else:
+            queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            for board in pending_boards:
+                queue.put_nowait(board)
+
+            async def _worker(worker_id: int) -> None:
+                if worker_id == 0:
+                    while not queue.empty():
+                        if active_job and active_job.get("cancel_requested"):
+                            break
+                        try:
+                            board = queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        try:
+                            await _process_board(client, primary_session, board)
+                        finally:
+                            queue.task_done()
+                else:
+                    async with DistrictCourtClient(captcha_solver=solver) as extra_client:
+                        extra_session = _SessionState(force_reinit=True)
+                        while not queue.empty():
+                            if active_job and active_job.get("cancel_requested"):
+                                break
+                            try:
+                                board = queue.get_nowait()
+                            except asyncio.QueueEmpty:
+                                break
+                            try:
+                                await _process_board(extra_client, extra_session, board)
+                            finally:
+                                queue.task_done()
+
+            await asyncio.gather(*(_worker(idx) for idx in range(worker_count)))
 
     was_cancelled = bool(active_job and active_job.get("cancel_requested"))
     if not use_active_boards and not was_cancelled:

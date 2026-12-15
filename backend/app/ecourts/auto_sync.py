@@ -27,9 +27,23 @@ _AUTO_SYNC_LOCK = asyncio.Lock()
 
 def validate_hhmm(raw: str) -> str:
     cleaned = (raw or "").strip()
-    if not HHMM_RE.match(cleaned):
-        raise ValueError(f"Invalid time '{raw}'. Expected 24-hour HH:MM format (e.g. '17:30').")
-    return cleaned
+    parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    if not parts or len(parts) > 2:
+        raise ValueError(f"Invalid time '{raw}'. Expected HH:MM or HH:MM,HH:MM (24-hour IST).")
+    normalized: list[str] = []
+    for part in parts:
+        if not HHMM_RE.match(part):
+            raise ValueError(f"Invalid time '{part}'. Expected 24-hour HH:MM format (e.g. '17:00').")
+        normalized.append(part)
+    return ",".join(dict.fromkeys(normalized))
+
+
+def parse_session_times(raw: str | None) -> list[str]:
+    """Parse one or two HH:MM IST session times sorted chronologically."""
+    parts = [p.strip() for p in str(raw or "17:00").split(",") if p.strip() and HHMM_RE.match(p.strip())]
+    if not parts:
+        return ["17:00"]
+    return sorted(set(parts), key=lambda t: _parse_hhmm(t))
 
 
 def validate_target_day(raw: str) -> str:
@@ -98,12 +112,101 @@ def _parse_run_date(raw: str | None) -> datetime | None:
         return None
 
 
+def is_court_holiday(target_date: datetime | str) -> tuple[bool, str | None]:
+    """Return (True, reason) for Sundays and Second Saturdays when courts are closed."""
+    if isinstance(target_date, datetime):
+        dt = target_date
+    else:
+        raw = str(target_date).strip()
+        dt = None
+        for fmt in ("%d-%m-%Y", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(raw, fmt)
+                break
+            except ValueError:
+                continue
+        if dt is None:
+            return False, None
+
+    if dt.weekday() == 6:
+        return True, "Sunday (Court Holiday)"
+    if dt.weekday() == 5 and 8 <= dt.day <= 14:
+        return True, "Second Saturday (Court Holiday)"
+    return False, None
+
+
+def has_causelist_data_for_date(date_ddmmyyyy: str) -> bool:
+    """Return True if any cause list rows already exist in DB for the given DD-MM-YYYY date."""
+    from sqlalchemy import func, select
+    from app.ecourts.storage import get_session
+    from app.orm_models import CauseListRecordModel, EcourtsCauselistEntryModel
+
+    try:
+        iso_date = datetime.strptime(date_ddmmyyyy, "%d-%m-%Y").strftime("%Y-%m-%d")
+    except ValueError:
+        return False
+
+    with get_session() as session:
+        ec_count = (
+            session.execute(
+                select(func.count()).select_from(EcourtsCauselistEntryModel).where(
+                    EcourtsCauselistEntryModel.causelist_date == date_ddmmyyyy
+                )
+            ).scalar()
+            or 0
+        )
+        if ec_count > 0:
+            return True
+        rec_count = (
+            session.execute(
+                select(func.count()).select_from(CauseListRecordModel).where(
+                    CauseListRecordModel.hearing_date == iso_date
+                )
+            ).scalar()
+            or 0
+        )
+        return rec_count > 0
+
+
+def resolve_next_missing_target_date(
+    start_target_ddmmyyyy: str,
+    *,
+    max_working_days: int = 3,
+) -> tuple[str | None, list[str]]:
+    """Find the next non-holiday working date (up to max_working_days ahead) missing from DB."""
+    try:
+        cursor = datetime.strptime(start_target_ddmmyyyy, "%d-%m-%Y")
+    except ValueError:
+        return start_target_ddmmyyyy, []
+
+    skipped: list[str] = []
+    working_checked = 0
+    for _ in range(14):
+        if working_checked >= max_working_days:
+            break
+        candidate = cursor.strftime("%d-%m-%Y")
+        is_holiday, reason = is_court_holiday(candidate)
+        if is_holiday:
+            skipped.append(f"{candidate} ({reason})")
+            cursor += timedelta(days=1)
+            continue
+
+        working_checked += 1
+        if not has_causelist_data_for_date(candidate):
+            return candidate, skipped
+        skipped.append(f"{candidate} (already in DB)")
+        cursor += timedelta(days=1)
+
+    return None, skipped
+
+
 def compute_next_run_at(config: dict[str, Any], now_ist: datetime | None = None) -> str | None:
     """Return the next scheduled IST timestamp, or None when disabled/completed."""
     if not config.get("enabled"):
         return None
     now = now_ist or datetime.now(IST)
-    hour, minute = _parse_hhmm(str(config.get("run_time_ist") or "17:30"))
+    sessions = parse_session_times(config.get("run_time_ist"))
+    hour, minute = _parse_hhmm(sessions[0])
 
     specific_date = _parse_run_date(config.get("run_date"))
     if specific_date is not None:
@@ -112,11 +215,51 @@ def compute_next_run_at(config: dict[str, Any], now_ist: datetime | None = None)
             return None
         return scheduled.isoformat(timespec="seconds")
 
-    candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    last_run_key = str(config.get("last_run_date_ist") or "")
+    candidate: datetime | None = None
+
+    for day_offset in range(0, 8):
+        day_dt = now + timedelta(days=day_offset)
+        day_str = day_dt.strftime("%Y-%m-%d")
+        for sess in sessions:
+            s_hour, s_min = _parse_hhmm(sess)
+            slot = day_dt.replace(hour=s_hour, minute=s_min, second=0, microsecond=0)
+            if slot <= now:
+                continue
+            if last_run_key in {day_str, f"{day_str}@{sess}"}:
+                continue
+            target_str = resolve_auto_target_date(
+                str(config.get("target_day") or "tomorrow"),
+                now_ist=slot,
+                custom_target_date=config.get("run_date"),
+            )
+            is_holiday, _ = is_court_holiday(target_str)
+            if not is_holiday:
+                candidate = slot
+                break
+        if candidate is not None:
+            break
+
+    return candidate.isoformat(timespec="seconds") if candidate else None
+
+
+def _due_session_for_now(config: dict[str, Any], now: datetime) -> str | None:
+    sessions = parse_session_times(config.get("run_time_ist"))
     today_key = now.strftime("%Y-%m-%d")
-    if config.get("last_run_date_ist") == today_key or candidate <= now:
-        candidate = candidate + timedelta(days=1)
-    return candidate.isoformat(timespec="seconds")
+    last_run_key = str(config.get("last_run_date_ist") or "")
+    if last_run_key == today_key:
+        return None
+
+    due: str | None = None
+    for sess in sessions:
+        s_hour, s_min = _parse_hhmm(sess)
+        scheduled = now.replace(hour=s_hour, minute=s_min, second=0, microsecond=0)
+        if now >= scheduled:
+            if last_run_key == f"{today_key}@{sess}":
+                due = None
+                continue
+            due = sess
+    return due
 
 
 def should_run_auto_sync(config: dict[str, Any], now_ist: datetime | None = None) -> bool:
@@ -124,23 +267,34 @@ def should_run_auto_sync(config: dict[str, Any], now_ist: datetime | None = None
     if not config.get("enabled"):
         return False
     now = now_ist or datetime.now(IST)
-    hhmm = str(config.get("run_time_ist") or "17:30")
-    if not HHMM_RE.match(hhmm.strip()):
-        return False
-    hour, minute = _parse_hhmm(hhmm)
 
     specific_date = _parse_run_date(config.get("run_date"))
     if specific_date is not None:
+        sessions = parse_session_times(config.get("run_time_ist"))
+        hour, minute = _parse_hhmm(sessions[0])
         scheduled = specific_date.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if config.get("last_run_date_ist") == scheduled.strftime("%Y-%m-%d"):
             return False
-        return now >= scheduled
+        if now < scheduled:
+            return False
+    else:
+        if _due_session_for_now(config, now) is None:
+            return False
 
-    today_key = now.strftime("%Y-%m-%d")
-    if config.get("last_run_date_ist") == today_key:
+    base_target = resolve_auto_target_date(
+        str(config.get("target_day") or "tomorrow"),
+        now_ist=now,
+        custom_target_date=config.get("run_date"),
+    )
+    is_holiday, reason = is_court_holiday(base_target)
+    if is_holiday:
+        logger.info("Skipping auto-sync for %s: %s", base_target, reason)
         return False
-    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    return now >= scheduled
+    resolved_target, skipped = resolve_next_missing_target_date(base_target, max_working_days=3)
+    if resolved_target is None:
+        logger.info("Skipping auto-sync: all upcoming working days already in DB (%s)", skipped)
+        return False
+    return True
 
 
 def has_active_sync_job() -> bool:
@@ -193,10 +347,11 @@ def prepare_auto_sync_job(
     job_id = f"auto-{uuid.uuid4().hex[:6]}"
     job = register_causelist_sync_job(job_id, target_date, complex_key)
     specific_date = _parse_run_date(config.get("run_date")) if scheduled else None
+    due_session = _due_session_for_now(config, now)
     run_date_marker = (
         specific_date.strftime("%Y-%m-%d")
         if specific_date is not None
-        else now.strftime("%Y-%m-%d")
+        else (f"{now.strftime('%Y-%m-%d')}@{due_session}" if due_session else now.strftime("%Y-%m-%d"))
     )
     updated_cfg = update_auto_sync_run_state(
         last_run_date_ist=run_date_marker if scheduled else None,
@@ -234,16 +389,14 @@ async def execute_prepared_auto_sync_job(
         status_str = str(result.get("status") or "completed")
         mark_date: str | None = None
         if scheduled:
-            mark_date = now.strftime("%Y-%m-%d")
+            cfg = get_auto_sync_config(db_path=db_path)
+            due_sess = _due_session_for_now(cfg, now)
+            mark_date = f"{now.strftime('%Y-%m-%d')}@{due_sess}" if due_sess else now.strftime("%Y-%m-%d")
         elif status_str == "completed":
             cfg = get_auto_sync_config(db_path=db_path)
-            hhmm = str(cfg.get("run_time_ist") or "17:30")
-            try:
-                hour, minute = (int(p) for p in hhmm.split(":", 1))
-                sched_dt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-                if now >= sched_dt:
-                    mark_date = now.strftime("%Y-%m-%d")
-            except ValueError:
+            due_sess = _due_session_for_now(cfg, now)
+            if due_sess:
+                mark_date = f"{now.strftime('%Y-%m-%d')}@{due_sess}"
                 pass
         update_auto_sync_run_state(
             last_run_date_ist=mark_date,

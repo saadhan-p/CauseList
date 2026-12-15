@@ -14,13 +14,11 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import {
-  Activity,
   AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
   CloudUpload,
-  Database,
   ExternalLink,
   Globe,
   ListFilter,
@@ -43,6 +41,7 @@ import { EasyCourtsLogo } from "../components/EasyCourtsLogo";
 import { EcourtsSyncPanel } from "../components/EcourtsSyncPanel";
 import { ErrorsDiagnosticsViewer } from "../components/ErrorsDiagnosticsViewer";
 import { TrafficAnalyticsViewer } from "../components/TrafficAnalyticsViewer";
+import { getCourtHolidayReason } from "../utils/courtHolidays";
 import {
   buildCollectionDiagnostics,
   diagnoseMessage,
@@ -56,7 +55,6 @@ import {
   getDistricts,
   getEcourtsCachedDates,
   getEcourtsComplexes,
-  getEcourtsSyncBoards,
   getFetchCauseListStatus,
   getLivePushStatus,
   getStoredCollection,
@@ -109,12 +107,11 @@ export function Dashboard({
   const [fullScan, setFullScan] = useState<boolean>(false);
   const [resumeCheckpoints, setResumeCheckpoints] = useState<boolean>(true);
   const [syncRefreshTick, setSyncRefreshTick] = useState<number>(0);
-  const [failedBoardsCount, setFailedBoardsCount] = useState<number>(0);
   const [importingCached, setImportingCached] = useState(false);
   const [livePushStatus, setLivePushStatus] = useState<LivePushStatusResponse | null>(null);
   const [pushingLive, setPushingLive] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "errors" | "database" | "traffic">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "fetch" | "errors" | "database" | "traffic">("overview");
   const [keepDays, setKeepDays] = useState<number>(3);
   const [fetchModalOpen, setFetchModalOpen] = useState(false);
   const [fetchJob, setFetchJob] = useState<FetchJobStatusResponse | null>(null);
@@ -141,20 +138,20 @@ export function Dashboard({
     selectedDate === todayStr ? "today" : selectedDate === tomorrowStr ? "tomorrow" : "custom";
 
   useEffect(() => {
-    const qTab = searchParams.get("tab") as "overview" | "errors" | "database" | "traffic" | null;
-    if (qTab && ["overview", "errors", "database", "traffic"].includes(qTab)) {
+    const qTab = searchParams.get("tab") as "overview" | "fetch" | "errors" | "database" | "traffic" | null;
+    if (qTab && ["overview", "fetch", "errors", "database", "traffic"].includes(qTab)) {
       setActiveTab(qTab);
       return;
     }
-    if (location.state && (location.state as { tab?: "overview" | "errors" | "database" | "traffic" }).tab) {
-      const sTab = (location.state as { tab: "overview" | "errors" | "database" | "traffic" }).tab;
-      if (["overview", "errors", "database", "traffic"].includes(sTab)) {
+    if (location.state && (location.state as { tab?: "overview" | "fetch" | "errors" | "database" | "traffic" }).tab) {
+      const sTab = (location.state as { tab: "overview" | "fetch" | "errors" | "database" | "traffic" }).tab;
+      if (["overview", "fetch", "errors", "database", "traffic"].includes(sTab)) {
         setActiveTab(sTab);
       }
     }
   }, [location.state, searchParams]);
 
-  function switchTab(tab: "overview" | "errors" | "database" | "traffic") {
+  function switchTab(tab: "overview" | "fetch" | "errors" | "database" | "traffic") {
     setActiveTab(tab);
     setSearchParams({ tab }, { replace: true });
   }
@@ -207,9 +204,6 @@ export function Dashboard({
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     void loadStoredForDate(selectedDate);
-    void getEcourtsSyncBoards(selectedDate)
-      .then((res) => setFailedBoardsCount(res.failed || 0))
-      .catch(() => setFailedBoardsCount(0));
   }, [selectedDate, authChecked, authRequired, authenticated, syncRefreshTick]);
 
   async function loadStoredForDate(dateStr: string) {
@@ -636,85 +630,12 @@ export function Dashboard({
         onOpenChannels={() => switchTab("overview")}
       />
 
-      {/* Main Grid: Left Sub-Nav + Two Hero Cards */}
+      {/* Main Grid: Saved Archives + Two Hero Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Sub-Nav Navigation Bar */}
+        {/* Saved Archives Card */}
         <div className="lg:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 py-2">
-              ADMIN CONTROLS
-            </div>
-            <nav className="space-y-1">
-              <button
-                onClick={() => switchTab("overview")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "overview"
-                    ? "bg-slate-100/90 text-slate-900 font-semibold"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Database size={15} className="text-slate-500" />
-                  <span>Daily Overview</span>
-                </div>
-                {latestFetch && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">
-                    {latestFetch.records_extracted}
-                  </span>
-                )}
-              </button>
-
-              <button
-                onClick={() => switchTab("errors")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "errors"
-                    ? "bg-slate-100/90 text-slate-900 font-semibold"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <AlertTriangle size={15} className={failedBoardsCount > 0 ? "text-rose-500" : "text-slate-500"} />
-                  <span>Errors & Diagnostics</span>
-                </div>
-                {failedBoardsCount > 0 && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200/70">
-                    {failedBoardsCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                onClick={() => switchTab("database")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "database"
-                    ? "bg-slate-100/90 text-slate-900 font-semibold"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <TableIcon size={15} className="text-slate-500" />
-                  <span>Database Viewer</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/60">
-                  Postgres
-                </span>
-              </button>
-
-              <button
-                onClick={() => switchTab("traffic")}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-all ${activeTab === "traffic"
-                    ? "bg-slate-100/90 text-slate-900 font-semibold"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Activity size={15} className="text-slate-500" />
-                  <span>Traffic &amp; SEO</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200/80">
-                  Stats
-                </span>
-              </button>
-            </nav>
-
-            <div className="flex items-center justify-between px-3 pt-5 pb-2">
+            <div className="flex items-center justify-between px-3 pt-2 pb-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 SAVED ARCHIVES
               </span>
@@ -816,7 +737,8 @@ export function Dashboard({
             />
           ) : (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+              {activeTab === "overview" && (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
             {/* Center Hero Card (Reference: "Next payout" card) */}
             <div className="md:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between">
               <div>
@@ -979,7 +901,10 @@ export function Dashboard({
               </div>
             </div>
           </div>
+              )}
 
+          {activeTab === "fetch" && (
+            <>
           {/* Settings & Schedule Card (Reference: "Payout settings" card) */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between">
@@ -1014,9 +939,14 @@ export function Dashboard({
                     )}
                   </div>
                   <span className="text-xs font-semibold text-slate-900">Today's List</span>
+                  {getCourtHolidayReason(todayStr) && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
+                      Holiday
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1 pl-5">
-                  {dayjs(todayStr).format("MMM D, YYYY")} • Current proceedings
+                  {dayjs(todayStr).format("MMM D, YYYY")} • {getCourtHolidayReason(todayStr) ?? "Current proceedings"}
                 </div>
               </button>
 
@@ -1038,9 +968,14 @@ export function Dashboard({
                     )}
                   </div>
                   <span className="text-xs font-semibold text-slate-900">Tomorrow (Advance)</span>
+                  {getCourtHolidayReason(tomorrowStr) && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
+                      Holiday
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1 pl-5">
-                  {dayjs(tomorrowStr).format("MMM D, YYYY")} • Next day list
+                  {dayjs(tomorrowStr).format("MMM D, YYYY")} • {getCourtHolidayReason(tomorrowStr) ?? "Next day list"}
                 </div>
               </button>
 
@@ -1065,6 +1000,7 @@ export function Dashboard({
                   className="w-full text-xs"
                   size="small"
                   value={dayjs(selectedDate)}
+                  disabledDate={(current) => Boolean(current && getCourtHolidayReason(current))}
                   onChange={(d) => {
                     if (d) {
                       onDateChange(d.format("YYYY-MM-DD"));
@@ -1101,10 +1037,14 @@ export function Dashboard({
                   type="primary"
                   icon={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
                   loading={loading}
+                  disabled={Boolean(getCourtHolidayReason(selectedDate))}
+                  title={getCourtHolidayReason(selectedDate) ?? undefined}
                   onClick={handleFetch}
                   className="bg-slate-900 hover:bg-slate-800 text-white px-4"
                 >
-                  Fetch Cause Lists for {selectedDate}
+                  {getCourtHolidayReason(selectedDate)
+                    ? `Court Closed (${selectedDate})`
+                    : `Fetch Cause Lists for ${selectedDate}`}
                 </Button>
 
                 <Upload
@@ -1197,9 +1137,11 @@ export function Dashboard({
               }
             }}
           />
+            </>
+          )}
 
           {/* Collection Breakdown by Channel Table */}
-          {latestFetch && latestFetch.channel_results.length > 0 && (
+          {activeTab === "overview" && latestFetch && latestFetch.channel_results.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
               <div className="flex items-center justify-between mb-4">
                 <div>

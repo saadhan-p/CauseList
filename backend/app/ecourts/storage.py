@@ -899,7 +899,7 @@ def search_causelists(
 
 def _default_auto_sync_row() -> dict[str, Any]:
     enabled_env = os.getenv("AUTO_SYNC_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
-    time_env = os.getenv("AUTO_SYNC_TIME_IST", "17:00").strip() or "17:00"
+    time_env = os.getenv("AUTO_SYNC_TIME_IST", "11:00,17:00").strip() or "11:00,17:00"
     return {
         "enabled": enabled_env,
         "run_time_ist": time_env,

@@ -98,6 +98,9 @@ export function EcourtsSyncPanel({
   const [autoEnabled, setAutoEnabled] = useState(true);
   const [scheduleMode, setScheduleMode] = useState<"daily" | "exact">("daily");
   const [runTimeIst, setRunTimeIst] = useState("17:00");
+  const [twoSessionsEnabled, setTwoSessionsEnabled] = useState(true);
+  const [morningTimeIst, setMorningTimeIst] = useState("11:00");
+  const [eveningTimeIst, setEveningTimeIst] = useState("17:00");
   const [runDate, setRunDate] = useState<string>("");
   const [targetDay, setTargetDay] = useState<"auto" | "today" | "tomorrow" | "custom">("tomorrow");
   const [customTargetDate, setCustomTargetDate] = useState<string>("");
@@ -124,7 +127,21 @@ export function EcourtsSyncPanel({
     setAutoSync(cfg);
     setAutoEnabled(Boolean(cfg.enabled));
     setScheduleMode(cfg.run_date ? "exact" : "daily");
-    setRunTimeIst(cfg.run_time_ist || "17:00");
+    const parts = String(cfg.run_time_ist || "17:00")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      setTwoSessionsEnabled(true);
+      setMorningTimeIst(parts[0]);
+      setEveningTimeIst(parts[1]);
+      setRunTimeIst(`${parts[0]},${parts[1]}`);
+    } else {
+      setTwoSessionsEnabled(false);
+      setMorningTimeIst("11:00");
+      setEveningTimeIst(parts[0] || "17:00");
+      setRunTimeIst(parts[0] || "17:00");
+    }
     setRunDate(toIsoDateFromEc(cfg.run_date) || dayjs().format("YYYY-MM-DD"));
     setTargetDay(cfg.target_day || "tomorrow");
     setCustomTargetDate(toIsoDateFromEc(cfg.target_date) || dayjs().add(1, "day").format("YYYY-MM-DD"));
@@ -173,9 +190,12 @@ export function EcourtsSyncPanel({
   async function handleSaveSchedule() {
     setSavingAuto(true);
     try {
+      const combinedRunTime = twoSessionsEnabled
+        ? `${morningTimeIst},${eveningTimeIst}`
+        : eveningTimeIst || runTimeIst;
       const updated = await updateEcourtsAutoSync({
         enabled: autoEnabled,
-        run_time_ist: runTimeIst,
+        run_time_ist: combinedRunTime,
         complex_key: autoComplexKey,
         full_scan: autoFullScan,
         target_day: targetDay,
@@ -219,7 +239,7 @@ export function EcourtsSyncPanel({
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
       {/* Left Card: Sequential Data Fetch */}
-      <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between space-y-4">
+      <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col gap-4 self-start">
         <div className="space-y-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900 m-0">Sequential Data Fetch</h3>
@@ -411,7 +431,7 @@ export function EcourtsSyncPanel({
           <div>
             <h3 className="text-sm font-bold text-slate-900 m-0">Auto-Fetch Everyday (IST)</h3>
             <p className="text-xs text-slate-500 m-0 mt-0.5">
-              Runs automatically once daily at your configured IST time (with Telegram backup if eCourts is empty).
+              Runs 2x daily (11 AM &amp; 5 PM IST), skips court holidays, and checks DB before fetching.
             </p>
           </div>
 
@@ -475,25 +495,69 @@ export function EcourtsSyncPanel({
             )}
 
             <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                Run Time (IST)
-              </label>
-              <TimePicker
-                className="w-full text-xs"
-                use12Hours
-                format="hh:mm A"
-                allowClear={false}
-                value={dayjs(`2026-01-01 ${runTimeIst}`, "YYYY-MM-DD HH:mm")}
-                onChange={(t) => {
-                  if (t) setRunTimeIst(t.format("HH:mm"));
-                }}
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Run Time (IST)
+                </label>
+                <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={twoSessionsEnabled}
+                    onChange={(e) => setTwoSessionsEnabled(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  2x Daily (11 AM &amp; 5 PM)
+                </label>
+              </div>
+              {twoSessionsEnabled ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-[10px] text-slate-400 mb-0.5">Morning</div>
+                    <TimePicker
+                      className="w-full text-xs"
+                      use12Hours
+                      format="hh:mm A"
+                      allowClear={false}
+                      value={dayjs(`2026-01-01 ${morningTimeIst}`, "YYYY-MM-DD HH:mm")}
+                      onChange={(t) => {
+                        if (t) setMorningTimeIst(t.format("HH:mm"));
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-400 mb-0.5">Evening</div>
+                    <TimePicker
+                      className="w-full text-xs"
+                      use12Hours
+                      format="hh:mm A"
+                      allowClear={false}
+                      value={dayjs(`2026-01-01 ${eveningTimeIst}`, "YYYY-MM-DD HH:mm")}
+                      onChange={(t) => {
+                        if (t) setEveningTimeIst(t.format("HH:mm"));
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <TimePicker
+                  className="w-full text-xs"
+                  use12Hours
+                  format="hh:mm A"
+                  allowClear={false}
+                  value={dayjs(`2026-01-01 ${eveningTimeIst}`, "YYYY-MM-DD HH:mm")}
+                  onChange={(t) => {
+                    if (t) {
+                      const val = t.format("HH:mm");
+                      setEveningTimeIst(val);
+                      setRunTimeIst(val);
+                    }
+                  }}
+                />
+              )}
               <div className="text-[10px] text-slate-400 mt-1">
-                Selected:{" "}
-                <strong className="text-slate-700">
-                  {formatIstDisplay(runTimeIst)} IST ({runTimeIst})
-                </strong>{" "}
-                • runs at or after this time
+                {twoSessionsEnabled
+                  ? `Sessions: ${formatIstDisplay(morningTimeIst)} & ${formatIstDisplay(eveningTimeIst)} IST • skips if DB already has data`
+                  : `Selected: ${formatIstDisplay(eveningTimeIst)} IST • skips if DB already has data`}
               </div>
             </div>
           </div>

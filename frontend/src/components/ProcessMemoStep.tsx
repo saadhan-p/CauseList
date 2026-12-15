@@ -50,8 +50,20 @@ function parseCaseParts(caseNumber: string): { prefix: string; num: string; year
   return { prefix: "CC", num: cleaned, year: "" };
 }
 
+function isProcessMemoStage(caseStage: string): boolean {
+  const upper = (caseStage || "").trim().toUpperCase();
+  return (
+    upper.includes("FOR STEPS") ||
+    upper.includes("STEPS") ||
+    upper.includes("SUMMONS") ||
+    upper.includes("NBW")
+  );
+}
+
 function buildInitialRows(records: CauseListRecord[], defaultDateStr: string): EditableMemoRow[] {
-  return records.map((rec, idx) => {
+  return records
+    .filter((rec) => isProcessMemoStage(rec.case_stage || ""))
+    .map((rec, idx) => {
     const parts = parseCaseParts(rec.case_number);
     const stageUpper = (rec.case_stage || "").toUpperCase();
     const processType: "SUMMONS" | "NBW" = stageUpper.includes("NBW") ? "NBW" : "SUMMONS";

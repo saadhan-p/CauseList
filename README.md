@@ -114,7 +114,7 @@ Complete the one-time Telethon OTP login:
 Start the API server:
 
 ```bash
-./venv/bin/uvicorn app.main:app --reload --port 8000
+./venv/bin/uvicorn app.main:app --reload --port 8001
 ```
 
 API documentation: http://localhost:8000/docs

@@ -690,3 +690,112 @@ def test_admin_live_push_endpoints(monkeypatch):
     )
     assert prod_res.status_code == 400
     assert "local Admin Console" in prod_res.json()["detail"]
+
+
+def test_scraper_concurrency_cap_and_polite_delay_defaults(monkeypatch):
+    import asyncio
+    from app.ecourts import solver
+
+    monkeypatch.delenv("ECOURTS_MAX_CONCURRENT_BOARDS", raising=False)
+    monkeypatch.delenv("MAX_CONCURRENT_BOARDS", raising=False)
+    assert solver.get_max_concurrent_boards() == 1
+
+    monkeypatch.setenv("ECOURTS_MAX_CONCURRENT_BOARDS", "2")
+    assert solver.get_max_concurrent_boards() == 2
+
+    monkeypatch.setenv("ECOURTS_MAX_CONCURRENT_BOARDS", "10")
+    assert solver.get_max_concurrent_boards() == 2
+
+    monkeypatch.setenv("ECOURTS_MAX_CONCURRENT_BOARDS", "0")
+    assert solver.get_max_concurrent_boards() == 1
+
+    monkeypatch.delenv("REQUEST_MIN_DELAY_SEC", raising=False)
+    monkeypatch.delenv("REQUEST_MAX_DELAY_SEC", raising=False)
+    monkeypatch.delenv("ECOURTS_MIN_DELAY", raising=False)
+    monkeypatch.delenv("ECOURTS_MAX_DELAY", raising=False)
+
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(solver.asyncio, "sleep", fake_sleep)
+    asyncio.run(solver.polite_delay())
+    assert len(slept) == 1
+    assert 1.5 <= slept[0] <= 3.5
+
+
+def test_auto_sync_skips_sundays_and_second_saturdays():
+    from datetime import datetime
+    from app.ecourts.auto_sync import compute_next_run_at, is_court_holiday, should_run_auto_sync
+    from app.ecourts.storage import IST
+
+    # Dec 2026: Dec 5 = 1st Sat, Dec 12 = 2nd Sat, Dec 13 = Sun, Dec 14 = Mon
+    assert is_court_holiday("05-12-2026") == (False, None)
+    assert is_court_holiday("12-12-2026") == (True, "Second Saturday (Court Holiday)")
+    assert is_court_holiday("13-12-2026") == (True, "Sunday (Court Holiday)")
+    assert is_court_holiday("14-12-2026") == (False, None)
+
+    cfg = {
+        "enabled": True,
+        "run_time_ist": "17:00",
+        "target_day": "tomorrow",
+        "run_date": None,
+        "last_run_date_ist": None,
+    }
+
+    # Friday Dec 11 at 17:05 -> target tomorrow is 2nd Saturday Dec 12 -> skip
+    fri_dec11 = datetime(2026, 12, 11, 17, 5, tzinfo=IST)
+    assert should_run_auto_sync(cfg, now_ist=fri_dec11) is False
+
+    # Saturday Dec 12 at 17:05 -> target tomorrow is Sunday Dec 13 -> skip
+    sat_dec12 = datetime(2026, 12, 12, 17, 5, tzinfo=IST)
+    assert should_run_auto_sync(cfg, now_ist=sat_dec12) is False
+
+    # Sunday Dec 13 at 17:05 -> target tomorrow is Monday Dec 14 -> run
+    sun_dec13 = datetime(2026, 12, 13, 17, 5, tzinfo=IST)
+    assert should_run_auto_sync(cfg, now_ist=sun_dec13) is True
+
+    # compute_next_run_at from Friday Dec 11 17:05 skips Fri(->2nd Sat) and Sat(->Sun) and lands on Sun Dec 13 17:00
+    assert compute_next_run_at(cfg, now_ist=fri_dec11) == "2026-12-13T17:00:00+05:30"
+
+
+def test_auto_sync_two_sessions_and_db_lookahead(monkeypatch):
+    from datetime import datetime
+    from app.ecourts import auto_sync
+    from app.ecourts.storage import IST
+
+    # Mock DB presence: 14-12-2026 (Mon) already in DB, 15-12-2026 (Tue) missing
+    monkeypatch.setattr(
+        auto_sync,
+        "has_causelist_data_for_date",
+        lambda d: d == "14-12-2026",
+    )
+
+    resolved, skipped = auto_sync.resolve_next_missing_target_date("13-12-2026", max_working_days=3)
+    assert resolved == "15-12-2026"
+    assert any("13-12-2026" in s and "Sunday" in s for s in skipped)
+    assert any("14-12-2026" in s and "already in DB" in s for s in skipped)
+
+    # If all 3 working days already exist in DB, return None and skip auto-sync
+    monkeypatch.setattr(auto_sync, "has_causelist_data_for_date", lambda d: True)
+    resolved_none, _ = auto_sync.resolve_next_missing_target_date("14-12-2026", max_working_days=3)
+    assert resolved_none is None
+
+    cfg = {
+        "enabled": True,
+        "run_time_ist": "11:00,17:00",
+        "target_day": "tomorrow",
+        "run_date": None,
+        "last_run_date_ist": None,
+    }
+    sun_morning = datetime(2026, 12, 13, 11, 5, tzinfo=IST)
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=sun_morning) is False  # skipped because DB has all 3 days
+
+    monkeypatch.setattr(auto_sync, "has_causelist_data_for_date", lambda d: False)
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=sun_morning) is True
+
+    # After 11:00 session runs, 11:30 shouldn't re-run, but 17:05 should run evening session
+    cfg["last_run_date_ist"] = "2026-12-13@11:00"
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=datetime(2026, 12, 13, 11, 30, tzinfo=IST)) is False
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=datetime(2026, 12, 13, 17, 5, tzinfo=IST)) is True

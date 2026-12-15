@@ -50,17 +50,30 @@ def _read_delay_env(primary: str, fallbacks: tuple[str, ...], default: float) ->
     return default
 
 
+def get_max_concurrent_boards(default: int = 1) -> int:
+    """Return court-board concurrency strictly capped between 1 and 2."""
+    raw = os.getenv("ECOURTS_MAX_CONCURRENT_BOARDS", "").strip() or os.getenv("MAX_CONCURRENT_BOARDS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = default
+    else:
+        value = default
+    return max(1, min(value, 2))
+
+
 async def polite_delay(min_seconds: float | None = None, max_seconds: float | None = None) -> None:
     """Sleep briefly between requests to stay gentle on services.ecourts.gov.in."""
     low = (
         float(min_seconds)
         if min_seconds is not None
-        else _read_delay_env("REQUEST_MIN_DELAY_SEC", ("ECOURTS_MIN_DELAY", "ECOUTS_MIN_DELAY"), 0.6)
+        else _read_delay_env("REQUEST_MIN_DELAY_SEC", ("ECOURTS_MIN_DELAY", "ECOUTS_MIN_DELAY"), 1.5)
     )
     high = (
         float(max_seconds)
         if max_seconds is not None
-        else _read_delay_env("REQUEST_MAX_DELAY_SEC", ("ECOURTS_MAX_DELAY", "ECOUTS_MAX_DELAY"), 1.4)
+        else _read_delay_env("REQUEST_MAX_DELAY_SEC", ("ECOURTS_MAX_DELAY", "ECOUTS_MAX_DELAY"), 3.5)
     )
     high = max(high, low)
     if high > 0:
@@ -70,7 +83,7 @@ async def polite_delay(min_seconds: float | None = None, max_seconds: float | No
 async def call_with_retry(
     coro_factory: Callable[[], Awaitable[_T]],
     retries: int | None = None,
-    base_delay: float = 2.0,
+    base_delay: float = 2.5,
 ) -> _T:
     """Retry transient eCourts, HTTP, or CAPTCHA errors with linear backoff."""
     max_attempts = retries if retries is not None else int(os.getenv("MAX_RETRIES", "3"))

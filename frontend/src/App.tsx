@@ -16,6 +16,7 @@ import {
   ListFilter,
   LogOut,
   Menu,
+  RefreshCw,
   Search,
   Settings,
 } from "lucide-react";
@@ -50,7 +51,7 @@ const ExcelFiller = lazy(() =>
   import("./pages/ExcelFiller").then((m) => ({ default: m.ExcelFiller }))
 );
 
-type AdminTabKey = "overview" | "errors" | "database" | "traffic";
+type AdminTabKey = "overview" | "fetch" | "errors" | "database" | "traffic";
 
 /**
  * Standalone Public / Lawyer Portal layout ('/' and '/reports').
@@ -475,6 +476,22 @@ function AdminShell() {
                   )}
                 </button>
                 <button
+                  onClick={() => selectAdminTab("fetch")}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+                    activeTab === "fetch"
+                      ? "bg-slate-100 text-slate-900 font-semibold"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <RefreshCw
+                      size={15}
+                      className={activeTab === "fetch" ? "text-slate-900" : "text-slate-400"}
+                    />
+                    <span>Data Fetch</span>
+                  </div>
+                </button>
+                <button
                   onClick={() => selectAdminTab("errors")}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
                     activeTab === "errors"
@@ -572,6 +589,8 @@ function AdminShell() {
 
   function getAdminBreadcrumb(): string {
     switch (activeTab) {
+      case "fetch":
+        return "Data Fetch & Auto-Sync";
       case "errors":
         return "Errors & Diagnostics";
       case "database":
