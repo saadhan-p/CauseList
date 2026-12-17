@@ -96,6 +96,7 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
     buildInitialRows(records, formattedDefaultDate)
   );
   const [stageFilter, setStageFilter] = useState<string>("ALL");
+  const [courtHallFilter, setCourtHallFilter] = useState<string>("ALL");
   const [batchDate, setBatchDate] = useState<string>(formattedDefaultDate);
   const [batchFee, setBatchFee] = useState<"₹2" | "₹3">("₹2");
   const [downloadingAll, setDownloadingAll] = useState(false);
@@ -116,6 +117,8 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
   useEffect(() => {
     const initial = buildInitialRows(records, formattedDefaultDate);
     setRows(initial);
+    setCourtHallFilter("ALL");
+    setStageFilter("ALL");
     setMobilePane("forms");
     if (initial.length > 0) {
       setPreviewMode("single");
@@ -123,6 +126,14 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
       void loadPreviewForItems([initial[0]], `#1 • ${initial[0].originalCaseNumber}`);
     }
   }, [records, formattedDefaultDate]);
+
+  const courtHalls = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of rows) {
+      s.add(r.originalCourtHall?.trim() || "General Court Hall");
+    }
+    return Array.from(s).sort();
+  }, [rows]);
 
   const stages = useMemo(() => {
     const s = new Set<string>();
@@ -133,9 +144,13 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
   }, [rows]);
 
   const visibleRows = useMemo(() => {
-    if (stageFilter === "ALL") return rows;
-    return rows.filter((r) => r.caseStage === stageFilter);
-  }, [rows, stageFilter]);
+    return rows.filter((r) => {
+      const hall = r.originalCourtHall?.trim() || "General Court Hall";
+      const matchesHall = courtHallFilter === "ALL" || hall === courtHallFilter;
+      const matchesStage = stageFilter === "ALL" || r.caseStage === stageFilter;
+      return matchesHall && matchesStage;
+    });
+  }, [rows, courtHallFilter, stageFilter]);
 
   const selectedVisibleCount = useMemo(
     () => visibleRows.filter((r) => r.selected).length,
@@ -386,6 +401,24 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
               Select All ({selectedVisibleCount}/{visibleRows.length})
             </span>
           </Checkbox>
+
+          <Select
+            size="small"
+            value={courtHallFilter}
+            onChange={setCourtHallFilter}
+            className="w-44 text-xs"
+            options={[
+              { label: `All Court Halls (${rows.length})`, value: "ALL" },
+              ...courtHalls.map((hall) => ({
+                label: `${hall} (${
+                  rows.filter(
+                    (r) => (r.originalCourtHall?.trim() || "General Court Hall") === hall
+                  ).length
+                })`,
+                value: hall,
+              })),
+            ]}
+          />
 
           <Select
             size="small"

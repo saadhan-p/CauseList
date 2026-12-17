@@ -121,14 +121,6 @@ def register_causelist_sync_job(
 
 def get_causelist_sync_job(job_id: str) -> dict[str, Any] | None:
     job = _CAUSELIST_SYNC_JOBS.get(job_id)
-    if all_synced_rows and not was_cancelled:
-        try:
-            from src.cloud_push import push_causelist_rows
-
-            await asyncio.to_thread(push_causelist_rows, all_synced_rows)
-        except Exception as exc:
-            logger.warning("Cloud auto-push hook failed after causelist sync: %s", exc)
-
     return _public_sync_job(job) if job is not None else None
 
 
@@ -138,14 +130,6 @@ def cancel_causelist_sync_job(job_id: str) -> dict[str, Any] | None:
         return None
     if job.get("status") in {"queued", "running"}:
         job["cancel_requested"] = True
-    if all_synced_rows and not was_cancelled:
-        try:
-            from src.cloud_push import push_causelist_rows
-
-            await asyncio.to_thread(push_causelist_rows, all_synced_rows)
-        except Exception as exc:
-            logger.warning("Cloud auto-push hook failed after causelist sync: %s", exc)
-
     return _public_sync_job(job)
 
 

@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { AutoComplete, Button, DatePicker, Modal, message } from "antd";
+import { AutoComplete, Button, DatePicker, Modal, Select, message } from "antd";
 import dayjs from "dayjs";
 import {
   Clipboard,
   ClipboardCheck,
   FileText,
   ListFilter,
+  Plus,
   Printer,
   Search,
   User,
+  X,
 } from "lucide-react";
 import { getFrequentLawyers, searchCauseList } from "../services/api";
 import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
@@ -43,10 +45,16 @@ export function LawyerCauseListModal({
   availableLawyers = [],
 }: Props) {
   const [lawyerName, setLawyerName] = useState(initialLawyerName);
+  const [selectedNames, setSelectedNames] = useState<string[]>(() =>
+    initialLawyerName.trim() ? [initialLawyerName.trim()] : []
+  );
   const [hearingDate, setHearingDate] = useState(initialDate);
   const [loading, setLoading] = useState(false);
   const [matchedRecords, setMatchedRecords] = useState<CauseListRecord[]>([]);
   const [searchedLawyer, setSearchedLawyer] = useState("");
+  const [courtHallFilter, setCourtHallFilter] = useState<string>("ALL");
+  const [courtNameFilter, setCourtNameFilter] = useState<string>("ALL");
+  const [districtFilter, setDistrictFilter] = useState<string>("ALL");
   const [copied, setCopied] = useState(false);
   const [step, setStep] = useState<"list" | "memo">("list");
   const [frequentLawyers, setFrequentLawyers] = useState<FrequentLawyerItem[]>([]);
@@ -68,11 +76,20 @@ export function LawyerCauseListModal({
   useEffect(() => {
     if (open) {
       setStep("list");
+      setCourtHallFilter("ALL");
+      setCourtNameFilter("ALL");
+      setDistrictFilter("ALL");
       const nameToUse = initialLawyerName || lawyerName;
       setHearingDate(initialDate);
-      if (nameToUse) {
-        setLawyerName(nameToUse);
-        void handleGenerate(nameToUse, initialDate);
+      if (initialLawyerName.trim()) {
+        const initialList = [initialLawyerName.trim()];
+        setSelectedNames(initialList);
+        setLawyerName("");
+        void handleGenerate(initialList, initialDate);
+      } else if (selectedNames.length > 0) {
+        void handleGenerate(selectedNames, initialDate);
+      } else if (nameToUse.trim()) {
+        void handleGenerate([nameToUse.trim()], initialDate);
       }
     }
   }, [open, initialLawyerName, initialDate]);
@@ -92,24 +109,77 @@ export function LawyerCauseListModal({
     };
   }, [open, hearingDate]);
 
-  async function handleGenerate(name: string, date: string) {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      message.warning("Please enter or select a lawyer name.");
+  function normalizeUniqueNames(names: string[]): string[] {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const raw of names) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(trimmed);
+      }
+    }
+    return result;
+  }
+
+  function handleAddName(rawName?: string) {
+    const candidate = (rawName ?? lawyerName).trim();
+    if (!candidate) {
+      message.warning("Please enter or select a lawyer name first.");
+      return;
+    }
+    const next = normalizeUniqueNames([...selectedNames, candidate]);
+    setSelectedNames(next);
+    setLawyerName("");
+  }
+
+  function handleRemoveName(nameToRemove: string) {
+    const next = selectedNames.filter(
+      (n) => n.toLowerCase() !== nameToRemove.toLowerCase()
+    );
+    setSelectedNames(next);
+  }
+
+  async function handleGenerate(namesInput: string | string[], date: string) {
+    const rawList = Array.isArray(namesInput) ? namesInput : [namesInput];
+    const names = normalizeUniqueNames(rawList);
+    if (names.length === 0) {
+      message.warning("Please enter or select at least one lawyer name.");
       return;
     }
 
     setLoading(true);
     setStep("list");
+    setCourtHallFilter("ALL");
+    setCourtNameFilter("ALL");
+    setDistrictFilter("ALL");
     try {
-      const records = await searchCauseList({
-        hearing_date: date,
-        lawyer_name: trimmed,
-      });
+      const results = await Promise.all(
+        names.map((n) =>
+          searchCauseList({
+            hearing_date: date,
+            lawyer_name: n,
+          })
+        )
+      );
+
+      const dedupedMap = new Map<string, CauseListRecord>();
+      for (const list of results) {
+        for (const rec of list) {
+          const key = `${rec.hearing_date}::${rec.court_hall}::${rec.case_number}::${rec.petitioner}::${rec.respondent}`;
+          if (!dedupedMap.has(key)) {
+            dedupedMap.set(key, rec);
+          }
+        }
+      }
+      const records = Array.from(dedupedMap.values());
+      const displayLabel = names.join(", ");
       setMatchedRecords(records);
-      setSearchedLawyer(trimmed);
+      setSearchedLawyer(displayLabel);
       if (records.length === 0) {
-        message.info(`No cause list records found for "${trimmed}" on ${date}.`);
+        message.info(`No cause list records found for "${displayLabel}" on ${date}.`);
       }
     } catch {
       message.error("Failed to load records for the lawyer.");
@@ -118,11 +188,47 @@ export function LawyerCauseListModal({
     }
   }
 
+  const courtHalls = useMemo(() => {
+    const set = new Set<string>();
+    for (const rec of matchedRecords) {
+      set.add(rec.court_hall?.trim() || "General Court Hall");
+    }
+    return Array.from(set).sort();
+  }, [matchedRecords]);
+
+  const courtNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const rec of matchedRecords) {
+      set.add(rec.court_name?.trim() || "Unknown Court");
+    }
+    return Array.from(set).sort();
+  }, [matchedRecords]);
+
+  const districts = useMemo(() => {
+    const set = new Set<string>();
+    for (const rec of matchedRecords) {
+      set.add(rec.district?.trim() || "Unknown District");
+    }
+    return Array.from(set).sort();
+  }, [matchedRecords]);
+
+  const filteredRecords = useMemo(() => {
+    return matchedRecords.filter((rec) => {
+      const hall = rec.court_hall?.trim() || "General Court Hall";
+      const court = rec.court_name?.trim() || "Unknown Court";
+      const dist = rec.district?.trim() || "Unknown District";
+      const matchesHall = courtHallFilter === "ALL" || hall === courtHallFilter;
+      const matchesCourt = courtNameFilter === "ALL" || court === courtNameFilter;
+      const matchesDistrict = districtFilter === "ALL" || dist === districtFilter;
+      return matchesHall && matchesCourt && matchesDistrict;
+    });
+  }, [matchedRecords, courtHallFilter, courtNameFilter, districtFilter]);
+
   // Group records by Court Hall, then by Case Stage
   const groupedData: GroupedCourtHall[] = useMemo(() => {
     const map = new Map<string, Map<string, Map<string, string[]>>>();
 
-    for (const rec of matchedRecords) {
+    for (const rec of filteredRecords) {
       const hall = rec.court_hall?.trim() || "General Court Hall";
       const stage = rec.case_stage?.trim() || "General Hearing";
       const petitioner = rec.petitioner?.trim() || "-";
@@ -158,7 +264,7 @@ export function LawyerCauseListModal({
     }
 
     return result;
-  }, [matchedRecords]);
+  }, [filteredRecords]);
 
   // Generate plain text formatted exactly like the requested sheet
   function getFormattedText(): string {
@@ -277,12 +383,12 @@ export function LawyerCauseListModal({
         </div>
       }
     >
-      {step === "memo" && searchedLawyer && matchedRecords.length > 0 ? (
+      {step === "memo" && searchedLawyer && filteredRecords.length > 0 ? (
         <div className="pt-2">
           <ProcessMemoStep
             lawyerName={searchedLawyer}
             hearingDate={hearingDate}
-            records={matchedRecords}
+            records={filteredRecords}
             onBack={() => setStep("list")}
           />
         </div>
@@ -293,22 +399,30 @@ export function LawyerCauseListModal({
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
             <div className="sm:col-span-6">
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-                Lawyer / Advocate Name
+                Lawyer / Advocate Name(s)
               </label>
-              <AutoComplete
-                className="w-full text-xs"
-                placeholder="e.g. Chandrashekar S N, Sugandharaj A B..."
-                value={lawyerName}
-                onChange={setLawyerName}
-                onSelect={(val) => {
-                  setLawyerName(val);
-                  void handleGenerate(val, hearingDate);
-                }}
-                options={lawyerOptions}
-                filterOption={(input, option) =>
-                  (option?.value ?? "").toLowerCase().includes(input.toLowerCase())
-                }
-              />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AutoComplete
+                  className="flex-1 min-w-0 text-xs"
+                  placeholder="e.g. Rajendra Prasad, Rajendra Prasad nc..."
+                  value={lawyerName}
+                  onChange={setLawyerName}
+                  onSelect={(val) => {
+                    handleAddName(val);
+                  }}
+                  options={lawyerOptions}
+                  filterOption={(input, option) =>
+                    (option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+                  }
+                />
+                <Button
+                  type="default"
+                  icon={<Plus size={14} />}
+                  onClick={() => handleAddName()}
+                  title="Add name to list"
+                  className="shrink-0 h-[32px] w-[32px] p-0 flex items-center justify-center"
+                />
+              </div>
             </div>
 
             <div className="sm:col-span-3">
@@ -317,6 +431,7 @@ export function LawyerCauseListModal({
               </label>
               <DatePicker
                 className="w-full text-xs"
+                format="DD-MM-YYYY"
                 value={dayjs(hearingDate)}
                 onChange={(d) => d && setHearingDate(d.format("YYYY-MM-DD"))}
                 allowClear={false}
@@ -328,13 +443,44 @@ export function LawyerCauseListModal({
                 type="primary"
                 icon={<Search size={14} />}
                 loading={loading}
-                onClick={() => handleGenerate(lawyerName, hearingDate)}
+                onClick={() => {
+                  const combined = normalizeUniqueNames([
+                    ...selectedNames,
+                    ...(lawyerName.trim() ? [lawyerName.trim()] : []),
+                  ]);
+                  if (combined.length > 0) {
+                    setSelectedNames(combined);
+                    setLawyerName("");
+                  }
+                  void handleGenerate(combined, hearingDate);
+                }}
                 className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-[32px]"
               >
                 Generate
               </Button>
             </div>
           </div>
+
+          {selectedNames.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedNames.map((name) => (
+                <span
+                  key={name}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 text-white px-3 py-1 text-xs font-medium shadow-xs"
+                >
+                  <span>{name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveName(name)}
+                    aria-label={`Remove ${name}`}
+                    className="inline-flex items-center justify-center rounded-full text-white/75 hover:text-white hover:bg-white/15 p-0.5 transition-colors cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Frequent Lawyers Pill Bar with Case Counts */}
           {(frequentLawyers.length > 0 || availableLawyers.length > 0) && (
@@ -345,16 +491,27 @@ export function LawyerCauseListModal({
               <div className="flex items-center gap-2 flex-wrap">
                 {frequentLawyers.length > 0
                   ? frequentLawyers.map((item) => {
-                      const isSelected =
-                        searchedLawyer.trim().toLowerCase() ===
-                        item.lawyer_name.trim().toLowerCase();
+                      const isSelected = selectedNames.some(
+                        (n) =>
+                          n.trim().toLowerCase() ===
+                          item.lawyer_name.trim().toLowerCase()
+                      );
                       return (
                         <button
                           key={item.lawyer_name}
                           type="button"
                           onClick={() => {
-                            setLawyerName(item.lawyer_name);
-                            void handleGenerate(item.lawyer_name, hearingDate);
+                            const next = isSelected
+                              ? selectedNames.filter(
+                                  (n) =>
+                                    n.trim().toLowerCase() !==
+                                    item.lawyer_name.trim().toLowerCase()
+                                )
+                              : normalizeUniqueNames([...selectedNames, item.lawyer_name]);
+                            setSelectedNames(next);
+                            if (next.length > 0) {
+                              void handleGenerate(next, hearingDate);
+                            }
                           }}
                           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer border ${
                             isSelected
@@ -380,8 +537,9 @@ export function LawyerCauseListModal({
                         key={name}
                         type="button"
                         onClick={() => {
-                          setLawyerName(name);
-                          void handleGenerate(name, hearingDate);
+                          const next = normalizeUniqueNames([...selectedNames, name]);
+                          setSelectedNames(next);
+                          void handleGenerate(next, hearingDate);
                         }}
                         className="inline-flex items-center rounded-full bg-white hover:bg-slate-100/70 border border-slate-200/90 px-3 py-1 text-xs font-semibold text-slate-800 transition-colors cursor-pointer"
                       >
@@ -396,10 +554,69 @@ export function LawyerCauseListModal({
         {/* Action bar when data is present */}
         {searchedLawyer && matchedRecords.length > 0 && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1 print:hidden">
-            <span className="text-xs text-slate-500">
-              Found <strong className="text-slate-800">{matchedRecords.length} cases</strong> across{" "}
-              <strong className="text-slate-800">{groupedData.length} court halls</strong>
-            </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs text-slate-500">
+                Found <strong className="text-slate-800">{filteredRecords.length} cases</strong> across{" "}
+                <strong className="text-slate-800">{groupedData.length} court halls</strong>
+              </span>
+              {courtHalls.length > 0 && (
+                <Select
+                  size="small"
+                  value={courtHallFilter}
+                  onChange={setCourtHallFilter}
+                  className="w-44 text-xs"
+                  options={[
+                    { label: `All Court Halls (${matchedRecords.length})`, value: "ALL" },
+                    ...courtHalls.map((hall) => ({
+                      label: `${hall} (${
+                        matchedRecords.filter(
+                          (r) => (r.court_hall?.trim() || "General Court Hall") === hall
+                        ).length
+                      })`,
+                      value: hall,
+                    })),
+                  ]}
+                />
+              )}
+              {courtNames.length > 0 && (
+                <Select
+                  size="small"
+                  value={courtNameFilter}
+                  onChange={setCourtNameFilter}
+                  className="w-48 text-xs"
+                  options={[
+                    { label: `All Court Names (${matchedRecords.length})`, value: "ALL" },
+                    ...courtNames.map((court) => ({
+                      label: `${court} (${
+                        matchedRecords.filter(
+                          (r) => (r.court_name?.trim() || "Unknown Court") === court
+                        ).length
+                      })`,
+                      value: court,
+                    })),
+                  ]}
+                />
+              )}
+              {districts.length > 0 && (
+                <Select
+                  size="small"
+                  value={districtFilter}
+                  onChange={setDistrictFilter}
+                  className="w-44 text-xs"
+                  options={[
+                    { label: `All Districts (${matchedRecords.length})`, value: "ALL" },
+                    ...districts.map((dist) => ({
+                      label: `${dist} (${
+                        matchedRecords.filter(
+                          (r) => (r.district?.trim() || "Unknown District") === dist
+                        ).length
+                      })`,
+                      value: dist,
+                    })),
+                  ]}
+                />
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="small"
@@ -424,7 +641,7 @@ export function LawyerCauseListModal({
                 onClick={() => setStep("memo")}
                 className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
               >
-                Fill Process Memo PDF ({matchedRecords.length})
+                Fill Process Memo PDF ({filteredRecords.length})
               </Button>
             </div>
           </div>

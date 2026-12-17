@@ -220,6 +220,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             </label>
             <DatePicker
               className="w-full text-xs"
+              format="DD-MM-YYYY"
               value={dayjs(selectedDate)}
               onChange={(d) => {
                 if (d) {
@@ -245,7 +246,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
                         : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                     }`}
                   >
-                    {d}
+                    {dayjs(d).format("DD-MM-YYYY")}
                   </button>
                 ))}
               </div>
