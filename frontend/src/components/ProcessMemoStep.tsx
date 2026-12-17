@@ -21,6 +21,7 @@ interface EditableMemoRow extends ProcessMemoItem {
   selected: boolean;
   originalCaseNumber: string;
   originalCourtHall: string;
+  originalCourtName: string;
   caseStage: string;
 }
 
@@ -72,6 +73,7 @@ function buildInitialRows(records: CauseListRecord[], defaultDateStr: string): E
       selected: true,
       originalCaseNumber: rec.case_number || "Unnumbered",
       originalCourtHall: rec.court_hall || "",
+      originalCourtName: rec.court_name || "",
       caseStage: rec.case_stage || "GENERAL",
       court_hall_number: parseHallNumber(rec.court_hall),
       case_prefix: parts.prefix,
@@ -87,7 +89,7 @@ function buildInitialRows(records: CauseListRecord[], defaultDateStr: string): E
   });
 }
 
-export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Props) {
+export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onBack }: Props) {
   const formattedDefaultDate = dayjs(hearingDate).isValid()
     ? dayjs(hearingDate).format("DD/MM/YYYY")
     : dayjs().format("DD/MM/YYYY");
@@ -97,6 +99,7 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
   );
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [courtHallFilter, setCourtHallFilter] = useState<string>("ALL");
+  const [courtNameFilter, setCourtNameFilter] = useState<string>("ALL");
   const [batchDate, setBatchDate] = useState<string>(formattedDefaultDate);
   const [batchFee, setBatchFee] = useState<"₹2" | "₹3">("₹2");
   const [downloadingAll, setDownloadingAll] = useState(false);
@@ -118,6 +121,7 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
     const initial = buildInitialRows(records, formattedDefaultDate);
     setRows(initial);
     setCourtHallFilter("ALL");
+    setCourtNameFilter("ALL");
     setStageFilter("ALL");
     setMobilePane("forms");
     if (initial.length > 0) {
@@ -135,6 +139,14 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
     return Array.from(s).sort();
   }, [rows]);
 
+  const courtNames = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of rows) {
+      s.add(r.originalCourtName?.trim() || "Unknown Court");
+    }
+    return Array.from(s).sort();
+  }, [rows]);
+
   const stages = useMemo(() => {
     const s = new Set<string>();
     for (const r of rows) {
@@ -146,11 +158,13 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
   const visibleRows = useMemo(() => {
     return rows.filter((r) => {
       const hall = r.originalCourtHall?.trim() || "General Court Hall";
+      const court = r.originalCourtName?.trim() || "Unknown Court";
       const matchesHall = courtHallFilter === "ALL" || hall === courtHallFilter;
+      const matchesCourt = courtNameFilter === "ALL" || court === courtNameFilter;
       const matchesStage = stageFilter === "ALL" || r.caseStage === stageFilter;
-      return matchesHall && matchesStage;
+      return matchesHall && matchesCourt && matchesStage;
     });
-  }, [rows, courtHallFilter, stageFilter]);
+  }, [rows, courtHallFilter, courtNameFilter, stageFilter]);
 
   const selectedVisibleCount = useMemo(
     () => visibleRows.filter((r) => r.selected).length,
@@ -344,16 +358,8 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
     <div className="space-y-4">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5">
-        <div className="flex items-center gap-2.5">
-          <Button
-            size="small"
-            icon={<ArrowLeft size={13} />}
-            onClick={onBack}
-            className="text-xs font-medium"
-          >
-            Back to Make List
-          </Button>
-          <div>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="min-w-0">
             <div className="text-xs font-bold text-slate-900">
               Fill Process Memo Forms — {lawyerName}
             </div>
@@ -363,23 +369,24 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto sm:ml-auto shrink-0">
           <Button
-            size="small"
-            icon={<Eye size={13} />}
+            size="middle"
+            icon={<Eye size={15} />}
             disabled={selectedVisibleCount === 0}
             onClick={handlePreviewAllSelected}
-            className="text-xs font-medium"
+            className="text-sm font-medium h-9 px-4"
           >
             Preview All ({selectedVisibleCount})
           </Button>
           <Button
             type="primary"
-            icon={<Download size={14} />}
+            size="middle"
+            icon={<Download size={15} />}
             loading={downloadingAll}
             disabled={selectedVisibleCount === 0}
             onClick={handleDownloadAll}
-            className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+            className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold h-9 px-4"
           >
             Download Filled PDF ({selectedVisibleCount}{" "}
             {selectedVisibleCount === 1 ? "page" : "pages"})
@@ -422,6 +429,24 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
 
           <Select
             size="small"
+            value={courtNameFilter}
+            onChange={setCourtNameFilter}
+            className="w-48 text-xs"
+            options={[
+              { label: `All Court Names (${rows.length})`, value: "ALL" },
+              ...courtNames.map((court) => ({
+                label: `${court} (${
+                  rows.filter(
+                    (r) => (r.originalCourtName?.trim() || "Unknown Court") === court
+                  ).length
+                })`,
+                value: court,
+              })),
+            ]}
+          />
+
+          <Select
+            size="small"
             value={stageFilter}
             onChange={setStageFilter}
             className="w-44 text-xs"
@@ -456,7 +481,8 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack }: Pr
             value={batchDate}
             onChange={(e) => setBatchDate(e.target.value)}
             placeholder="DD/MM/YYYY"
-            className="w-28 text-xs font-mono"
+            style={{ width: 115 }}
+            className="text-xs font-mono"
           />
           <Button size="small" onClick={handleApplyBatchDate} className="text-xs">
             Apply to All

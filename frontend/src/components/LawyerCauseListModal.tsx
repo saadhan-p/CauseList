@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AutoComplete, Button, DatePicker, Modal, Select, message } from "antd";
 import dayjs from "dayjs";
 import {
+  ArrowLeft,
   Clipboard,
   ClipboardCheck,
   FileText,
@@ -93,6 +94,18 @@ export function LawyerCauseListModal({
       }
     }
   }, [open, initialLawyerName, initialDate]);
+
+  useEffect(() => {
+    if (!open || step !== "memo") return;
+    window.history.pushState({ makeListStep: "memo" }, "");
+    const handlePopState = () => {
+      setStep("list");
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [open, step]);
 
   useEffect(() => {
     if (!open || !hearingDate) return;
@@ -371,15 +384,24 @@ export function LawyerCauseListModal({
       style={{ maxWidth: "calc(100vw - 16px)" }}
       className="lawyer-cause-list-modal"
       title={
-        <div className="flex items-center gap-2 pb-1 border-b border-slate-100">
-          {step === "memo" ? (
-            <FileText size={18} className="text-slate-800" />
-          ) : (
-            <ListFilter size={18} className="text-slate-800" />
-          )}
-          <span className="font-bold text-base text-slate-900">
-            {step === "memo" ? "Fill Process Memo Forms (PDF)" : "Make Lawyer Cause List"}
-          </span>
+        <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100 pr-7">
+          <div className="flex items-center gap-2">
+            {step === "memo" ? (
+              <Button
+                size="small"
+                icon={<ArrowLeft size={14} />}
+                onClick={() => setStep("list")}
+                className="font-semibold text-xs bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800"
+              >
+                Back to Make List
+              </Button>
+            ) : (
+              <ListFilter size={18} className="text-slate-800" />
+            )}
+            <span className="font-bold text-base text-slate-900">
+              {step === "memo" ? "Fill Process Memo Forms (PDF)" : "Make Lawyer Cause List"}
+            </span>
+          </div>
         </div>
       }
     >
