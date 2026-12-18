@@ -32,6 +32,23 @@ router = APIRouter(prefix="/api", tags=["ecourts"])
 _BULK_JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
 
 
+def _reject_court_holiday(hearing_date: str) -> str:
+    try:
+        clean_date = to_ecourts_date(hearing_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    from app.ecourts.auto_sync import is_court_holiday
+
+    is_holiday, reason = is_court_holiday(clean_date)
+    if is_holiday:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot process cause lists for {hearing_date}: {reason}.",
+        )
+    return clean_date
+
+
 class ImportCachedRequest(BaseModel):
     hearing_date: str
     complex_key: str = "all"
@@ -100,6 +117,7 @@ def get_ecourts_cached_dates() -> dict[str, Any]:
 
 @router.post("/ecourts/import-cached", response_model=FetchCauseListResponse, dependencies=[Depends(require_admin)])
 def import_cached_ecourts_date(req: ImportCachedRequest) -> FetchCauseListResponse:
+    _reject_court_holiday(req.hearing_date)
     return causelist_service.import_ecourts_cached(
         hearing_date=req.hearing_date,
         complex_key=req.complex_key,
@@ -132,7 +150,7 @@ def ecourts_sync_boards(
 @router.post("/ecourts/retry-failed", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 def retry_failed_ecourts_boards(req: ImportCachedRequest) -> FetchJobStatusResponse:
     try:
-        clean_date = to_ecourts_date(req.hearing_date)
+        clean_date = _reject_court_holiday(req.hearing_date)
         clean_complex = (req.complex_key or "all").strip().lower()
         if clean_complex != "all":
             clean_complex = get_court_complex(clean_complex).key
@@ -152,7 +170,7 @@ def retry_failed_ecourts_boards(req: ImportCachedRequest) -> FetchJobStatusRespo
 @router.post("/ecourts/retry-board", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 def retry_single_ecourts_board(req: RetrySingleBoardRequest) -> FetchJobStatusResponse:
     try:
-        clean_date = to_ecourts_date(req.hearing_date)
+        clean_date = _reject_court_holiday(req.hearing_date)
         clean_complex = get_court_complex(req.complex_key).key
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -232,7 +250,10 @@ def run_ecourts_auto_sync_now(background_tasks: BackgroundTasks) -> dict[str, An
 
     if has_active_sync_job():
         raise HTTPException(status_code=409, detail="A cause list sync job is already running.")
-    job, cfg = prepare_auto_sync_job(scheduled=False)
+    try:
+        job, cfg = prepare_auto_sync_job(scheduled=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     background_tasks.add_task(
         execute_prepared_auto_sync_job,
         job["job_id"],

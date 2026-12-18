@@ -69,12 +69,19 @@ def test_csv_parser(tmp_path: Path):
     assert recs[0].court_hall == "CCH-12"
 
 
-def test_fetch_search_reports_and_exports(monkeypatch):
+def test_fetch_search_reports_and_exports(monkeypatch, tmp_path: Path):
     import os
     from sqlalchemy import text
     from app import db
     from app.config import settings
+    from app.ecourts import storage
     from app.orm_models import Base
+    from app.orm_models import (
+        CauseListRecordModel,
+        DailyCollectionModel,
+        EcourtsCauselistEntryModel,
+        EcourtsSyncBoardModel,
+    )
     from app.services.causelist_service import causelist_service
     from app.telegram.channel_registry import channel_registry
 
@@ -86,6 +93,7 @@ def test_fetch_search_reports_and_exports(monkeypatch):
     monkeypatch.setattr(settings, "telegram_api_id", "")
     monkeypatch.setattr(settings, "telegram_api_hash", "")
     monkeypatch.setattr(settings, "admin_password", "")
+    monkeypatch.setattr(storage, "CAUSELIST_DIR", tmp_path)
     causelist_service._cache.clear()
     channel_registry._seeded_urls.clear()
 
@@ -93,6 +101,29 @@ def test_fetch_search_reports_and_exports(monkeypatch):
     with db.get_engine().begin() as conn:
         for tbl in reversed(Base.metadata.sorted_tables):
             conn.execute(text(f"TRUNCATE TABLE {tbl.name} RESTART IDENTITY CASCADE"))
+
+    sunday_fetch = client.post(
+        "/api/causelist/fetch",
+        json={"hearing_date": "2026-12-20"},
+    )
+    assert sunday_fetch.status_code == 422
+    assert "Sunday (Court Holiday)" in sunday_fetch.json()["detail"]
+
+    sunday_start = client.post(
+        "/api/causelist/fetch/start",
+        json={"hearing_date": "2026-12-20"},
+    )
+    assert sunday_start.status_code == 422
+    sunday_import = client.post(
+        "/api/ecourts/import-cached",
+        json={"hearing_date": "2026-12-20"},
+    )
+    assert sunday_import.status_code == 422
+    sunday_retry = client.post(
+        "/api/ecourts/retry-failed",
+        json={"hearing_date": "2026-12-20"},
+    )
+    assert sunday_retry.status_code == 422
 
     fetch_resp = client.post("/api/causelist/fetch", json={"hearing_date": "2026-11-28"})
     assert fetch_resp.status_code == 200
@@ -175,6 +206,46 @@ def test_fetch_search_reports_and_exports(monkeypatch):
     assert del_day.status_code == 200
     assert del_day.json()["deleted_records"] >= 1
     assert "2020-01-01" not in client.get("/api/causelist/dates").json()
+
+    hearing_date = "2026-12-20"
+    ecourts_date = "20-12-2026"
+    with db.get_session() as session:
+        session.add(DailyCollectionModel(hearing_date=hearing_date))
+        session.add(
+            CauseListRecordModel(
+                hearing_date=hearing_date,
+                record_fingerprint="sunday-delete-test",
+            )
+        )
+        session.add(
+            EcourtsCauselistEntryModel(
+                causelist_date=ecourts_date,
+                complex_key="cmm",
+                synced_at="test",
+            )
+        )
+        session.add(
+            EcourtsSyncBoardModel(
+                causelist_date=ecourts_date,
+                complex_key="cmm",
+                est_code="",
+                court_no="1",
+                list_type="CRIMINAL",
+                status="done",
+                updated_at="test",
+            )
+        )
+
+    snapshot_dir = tmp_path / ecourts_date
+    snapshot_dir.mkdir()
+    (snapshot_dir / "cmm.json").write_text("[]", encoding="utf-8")
+    del_sunday = client.delete(f"/api/admin/days/{hearing_date}")
+    assert del_sunday.status_code == 200
+    assert del_sunday.json()["deleted_records"] == 1
+    assert del_sunday.json()["deleted_ecourts_records"] == 1
+    assert del_sunday.json()["deleted_sync_boards"] == 1
+    assert del_sunday.json()["deleted_snapshots"] == 1
+    assert not snapshot_dir.exists()
 
     purge_resp = client.post("/api/admin/days/purge", params={"keep_days": 3})
     assert purge_resp.status_code == 200

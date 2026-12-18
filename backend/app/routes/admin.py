@@ -167,7 +167,20 @@ def delete_day(hearing_date: str):
     if not _DATE_RE.match(hearing_date):
         raise HTTPException(status_code=400, detail="hearing_date must be YYYY-MM-DD")
     result = delete_day_db(hearing_date)
-    if result["deleted_records"] == 0 and not result["deleted_collection"]:
+    from app.ecourts.adapter import to_ecourts_date
+    from app.ecourts.storage import delete_causelist_snapshots
+
+    try:
+        result["deleted_snapshots"] = delete_causelist_snapshots(
+            to_ecourts_date(hearing_date)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not any(
+        result[key] > 0
+        for key in ("deleted_records", "deleted_ecourts_records", "deleted_sync_boards", "deleted_snapshots")
+    ) and not result["deleted_collection"]:
         raise HTTPException(status_code=404, detail=f"No data found for {hearing_date}")
     return result
 

@@ -158,7 +158,7 @@ def test_auto_source_falls_back_to_telegram(monkeypatch):
     monkeypatch.setattr("app.services.causelist_service.collect_from_ecourts", _empty_ecourts)
     resp = client.post(
         "/api/causelist/fetch",
-        json={"hearing_date": "2026-11-29", "source": "auto"},
+        json={"hearing_date": "2026-11-30", "source": "auto"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -725,16 +725,21 @@ def test_scraper_concurrency_cap_and_polite_delay_defaults(monkeypatch):
     assert 1.5 <= slept[0] <= 3.5
 
 
-def test_auto_sync_skips_sundays_and_second_saturdays():
+def test_auto_sync_skips_sundays_and_second_saturdays(monkeypatch):
     from datetime import datetime
-    from app.ecourts.auto_sync import compute_next_run_at, is_court_holiday, should_run_auto_sync
+    from app.ecourts import auto_sync
     from app.ecourts.storage import IST
 
+    monkeypatch.setattr(auto_sync, "has_causelist_data_for_date", lambda _date: False)
+
     # Dec 2026: Dec 5 = 1st Sat, Dec 12 = 2nd Sat, Dec 13 = Sun, Dec 14 = Mon
-    assert is_court_holiday("05-12-2026") == (False, None)
-    assert is_court_holiday("12-12-2026") == (True, "Second Saturday (Court Holiday)")
-    assert is_court_holiday("13-12-2026") == (True, "Sunday (Court Holiday)")
-    assert is_court_holiday("14-12-2026") == (False, None)
+    assert auto_sync.is_court_holiday("05-12-2026") == (False, None)
+    assert auto_sync.is_court_holiday("12-12-2026") == (True, "Second Saturday (Court Holiday)")
+    assert auto_sync.is_court_holiday("13-12-2026") == (True, "Sunday (Court Holiday)")
+    assert auto_sync.is_court_holiday("14-12-2026") == (False, None)
+    assert auto_sync.is_court_holiday("19-12-2026") == (False, None)
+    assert auto_sync.is_court_holiday("20-12-2026") == (True, "Sunday (Court Holiday)")
+    assert auto_sync.is_court_holiday("21-12-2026") == (False, None)
 
     cfg = {
         "enabled": True,
@@ -746,18 +751,56 @@ def test_auto_sync_skips_sundays_and_second_saturdays():
 
     # Friday Dec 11 at 17:05 -> target tomorrow is 2nd Saturday Dec 12 -> skip
     fri_dec11 = datetime(2026, 12, 11, 17, 5, tzinfo=IST)
-    assert should_run_auto_sync(cfg, now_ist=fri_dec11) is False
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=fri_dec11) is False
 
     # Saturday Dec 12 at 17:05 -> target tomorrow is Sunday Dec 13 -> skip
     sat_dec12 = datetime(2026, 12, 12, 17, 5, tzinfo=IST)
-    assert should_run_auto_sync(cfg, now_ist=sat_dec12) is False
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=sat_dec12) is False
 
     # Sunday Dec 13 at 17:05 -> target tomorrow is Monday Dec 14 -> run
     sun_dec13 = datetime(2026, 12, 13, 17, 5, tzinfo=IST)
-    assert should_run_auto_sync(cfg, now_ist=sun_dec13) is True
+    assert auto_sync.should_run_auto_sync(cfg, now_ist=sun_dec13) is True
 
     # compute_next_run_at from Friday Dec 11 17:05 skips Fri(->2nd Sat) and Sat(->Sun) and lands on Sun Dec 13 17:00
-    assert compute_next_run_at(cfg, now_ist=fri_dec11) == "2026-12-13T17:00:00+05:30"
+    assert auto_sync.compute_next_run_at(cfg, now_ist=fri_dec11) == "2026-12-13T17:00:00+05:30"
+
+
+def test_manual_auto_sync_moves_sunday_target_to_next_working_date(monkeypatch):
+    from datetime import datetime
+    from app.ecourts import auto_sync
+    from app.ecourts import cause_list_service
+    from app.ecourts.storage import IST
+
+    monkeypatch.setattr(
+        auto_sync,
+        "get_auto_sync_config",
+        lambda **_kwargs: {
+            "target_day": "custom",
+            "target_date": "20-12-2026",
+            "complex_key": "all",
+        },
+    )
+    monkeypatch.setattr(
+        auto_sync,
+        "resolve_next_missing_target_date",
+        lambda _date, **_kwargs: ("21-12-2026", []),
+    )
+    monkeypatch.setattr(
+        cause_list_service,
+        "register_causelist_sync_job",
+        lambda job_id, target_date, complex_key: {
+            "job_id": job_id,
+            "target_date": target_date,
+            "complex_key": complex_key,
+        },
+    )
+    monkeypatch.setattr(auto_sync, "update_auto_sync_run_state", lambda **_kwargs: {})
+
+    job, _ = auto_sync.prepare_auto_sync_job(
+        scheduled=False,
+        now_ist=datetime(2026, 12, 19, 17, 0, tzinfo=IST),
+    )
+    assert job["target_date"] == "21-12-2026"
 
 
 def test_auto_sync_two_sessions_and_db_lookahead(monkeypatch):

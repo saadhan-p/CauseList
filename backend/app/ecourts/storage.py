@@ -418,6 +418,32 @@ def save_causelist_snapshot(
     return snap_path
 
 
+def delete_causelist_snapshots(causelist_date: str) -> int:
+    """Delete JSON snapshots for one validated DD-MM-YYYY cause-list date."""
+    try:
+        clean_date = datetime.strptime(causelist_date, "%d-%m-%Y").strftime("%d-%m-%Y")
+    except ValueError as exc:
+        raise ValueError("Invalid cause-list snapshot date.") from exc
+
+    root = resolve_causelist_dir().resolve()
+    snapshot_dir = (root / clean_date).resolve()
+    if snapshot_dir.parent != root:
+        raise ValueError("Invalid cause-list snapshot path.")
+    if not snapshot_dir.exists():
+        return 0
+    if not snapshot_dir.is_dir():
+        raise ValueError("Cause-list snapshot path is not a directory.")
+
+    deleted = 0
+    for snapshot in snapshot_dir.iterdir():
+        if snapshot.is_file() and snapshot.suffix.lower() == ".json":
+            snapshot.unlink()
+            deleted += 1
+    if not any(snapshot_dir.iterdir()):
+        snapshot_dir.rmdir()
+    return deleted
+
+
 def build_case_lookup_key(complex_key: str | None, case_type: str, case_number: str, year: str) -> str:
     c_part = (complex_key or "any").strip().lower()
     t_part = "".join(ch for ch in str(case_type or "").upper() if ch.isalnum())

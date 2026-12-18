@@ -450,26 +450,52 @@ def list_stored_dates() -> List[str]:
 
 def delete_day_db(hearing_date: str) -> Dict[str, Any]:
     """Delete a single hearing date's collection metadata, ingestion runs, and case records."""
+    try:
+        ecourts_date = datetime.strptime(hearing_date, "%Y-%m-%d").strftime("%d-%m-%Y")
+    except ValueError:
+        ecourts_date = None
+
     with get_session() as session:
         rec_res = session.execute(
             delete(CauseListRecordModel).where(CauseListRecordModel.hearing_date == hearing_date)
         )
         deleted_records = int(rec_res.rowcount or 0)
 
+        deleted_ecourts_records = 0
+        deleted_sync_boards = 0
+        if ecourts_date:
+            ec_records_res = session.execute(
+                delete(EcourtsCauselistEntryModel).where(
+                    EcourtsCauselistEntryModel.causelist_date == ecourts_date
+                )
+            )
+            deleted_ecourts_records = int(ec_records_res.rowcount or 0)
+            boards_res = session.execute(
+                delete(EcourtsSyncBoardModel).where(
+                    EcourtsSyncBoardModel.causelist_date == ecourts_date
+                )
+            )
+            deleted_sync_boards = int(boards_res.rowcount or 0)
+
         col_obj = session.get(DailyCollectionModel, hearing_date)
         deleted_collection = col_obj is not None
         if col_obj is not None:
             session.delete(col_obj)
 
-        if deleted_records > 0 or deleted_collection:
+        if deleted_records > 0 or deleted_ecourts_records > 0 or deleted_sync_boards > 0 or deleted_collection:
             session.add(
                 AuditLogModel(
                     event_type="delete_day",
                     hearing_date=hearing_date,
-                    summary=f"Deleted hearing date {hearing_date} ({deleted_records} records removed)",
+                    summary=(
+                        f"Deleted hearing date {hearing_date} "
+                        f"({deleted_records} cause-list and {deleted_ecourts_records} eCourts records removed)"
+                    ),
                     details_json=json.dumps({
                         "hearing_date": hearing_date,
                         "deleted_records": deleted_records,
+                        "deleted_ecourts_records": deleted_ecourts_records,
+                        "deleted_sync_boards": deleted_sync_boards,
                         "deleted_collection": deleted_collection,
                     }),
                 )
@@ -479,6 +505,8 @@ def delete_day_db(hearing_date: str) -> Dict[str, Any]:
     return {
         "hearing_date": hearing_date,
         "deleted_records": deleted_records,
+        "deleted_ecourts_records": deleted_ecourts_records,
+        "deleted_sync_boards": deleted_sync_boards,
         "deleted_collection": deleted_collection,
     }
 

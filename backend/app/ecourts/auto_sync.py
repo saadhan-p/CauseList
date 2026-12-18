@@ -341,6 +341,14 @@ def prepare_auto_sync_job(
         now_ist=now,
         custom_target_date=config.get("target_date"),
     )
+    holiday, _ = is_court_holiday(target_date)
+    if holiday:
+        next_working_date, _ = resolve_next_missing_target_date(
+            target_date, max_working_days=3
+        )
+        if next_working_date is None:
+            raise ValueError("No upcoming working date is available for eCourts sync.")
+        target_date = next_working_date
     complex_key = config.get("complex_key") or "all"
     from app.ecourts.cause_list_service import register_causelist_sync_job
 

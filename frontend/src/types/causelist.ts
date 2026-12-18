@@ -159,6 +159,9 @@ export interface DbMaintenanceResponse {
 export interface DeleteDayResponse {
   hearing_date: string;
   deleted_records: number;
+  deleted_ecourts_records?: number;
+  deleted_sync_boards?: number;
+  deleted_snapshots?: number;
   deleted_collection: boolean;
 }
 
@@ -415,4 +418,3 @@ export interface LivePushResponse {
   pruned_dates: string[];
   live_dates_remaining: { hearing_date: string; count: number }[];
 }
-

@@ -23,8 +23,20 @@ router = APIRouter(prefix="/api", tags=["causelist"])
 _JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 
+def _reject_court_holiday(hearing_date: str) -> None:
+    from app.ecourts.auto_sync import is_court_holiday
+
+    is_holiday, reason = is_court_holiday(hearing_date)
+    if is_holiday:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot fetch cause lists for {hearing_date}: {reason}.",
+        )
+
+
 @router.post("/causelist/fetch", response_model=FetchCauseListResponse, dependencies=[Depends(require_admin)])
 async def fetch_causelist(payload: FetchCauseListRequest):
+    _reject_court_holiday(payload.hearing_date)
     return await causelist_service.fetch_for_date(
         hearing_date=payload.hearing_date,
         channel_ids=payload.channels,
@@ -39,6 +51,7 @@ async def fetch_causelist(payload: FetchCauseListRequest):
 @router.post("/causelist/fetch/start", response_model=FetchJobStatusResponse, dependencies=[Depends(require_admin)])
 async def start_fetch_causelist(payload: FetchCauseListRequest):
     """Start a background cause list fetch job and return a job_id for progress polling."""
+    _reject_court_holiday(payload.hearing_date)
     return causelist_service.start_fetch_job(
         hearing_date=payload.hearing_date,
         channel_ids=payload.channels,
