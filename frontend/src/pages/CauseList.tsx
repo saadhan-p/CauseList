@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   DatePicker,
+  Drawer,
   Input,
   Pagination,
   Select,
@@ -14,6 +15,7 @@ import {
   ChevronRight,
   ListFilter,
   Search,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -50,6 +52,8 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const [selectedCase, setSelectedCase] = useState<CauseListRecord | null>(null);
   const [makeListModalOpen, setMakeListModalOpen] = useState(false);
   const [mobilePage, setMobilePage] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const availableLawyers = useMemo(() => {
     const set = new Set<string>();
@@ -124,6 +128,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
     district?: string | undefined;
     courtName?: string | undefined;
     reset?: boolean;
+    page?: number;
   }) {
     setLoading(true);
     try {
@@ -148,14 +153,17 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         district: activeDistrict || undefined,
         court_name: activeCourt || undefined,
         query: activeQuery || undefined,
+        page: overrides?.page || 1,
+        page_size: 15,
       });
-      setRecords(data);
-      setMobilePage(1);
+      setRecords(data.items);
+      setTotalRecords(data.total);
+      setMobilePage(data.page);
 
       // Remember any non-complex court names (e.g. Telegram/manual uploads)
       const extras = new Set<string>(extraCourtNames);
       let changed = false;
-      for (const r of data) {
+      for (const r of data.items) {
         const cn = r.court_name?.trim();
         if (cn && !extras.has(cn)) {
           extras.add(cn);
@@ -188,7 +196,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   return (
     <div className="space-y-5">
       {/* Title & Actions Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="hidden md:flex md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 m-0">
             Cause List Case Roster
@@ -209,10 +217,82 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         </div>
       </div>
 
-      <ChannelStatusBanner data={latestFetch} publicMode />
+      <div className="hidden md:block">
+        <ChannelStatusBanner data={latestFetch} publicMode />
+      </div>
+
+      <div className="md:hidden space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-bold tracking-tight text-slate-900 m-0">
+              Cause List
+            </h1>
+            <p className="text-[11px] text-slate-500 mt-0.5 mb-0">
+              {totalRecords} matching case{totalRecords === 1 ? "" : "s"}
+            </p>
+          </div>
+          <Button
+            type="primary"
+            size="small"
+            icon={<ListFilter size={14} />}
+            onClick={() => setMakeListModalOpen(true)}
+            className="bg-slate-900 text-white"
+          >
+            Make List
+          </Button>
+        </div>
+
+        {storedDates.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+            {storedDates.slice(0, 7).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => {
+                  autoSelectedDateRef.current = true;
+                  onDateChange(d);
+                }}
+                className={`shrink-0 rounded-lg px-3 py-2 text-xs border transition-colors ${
+                  selectedDate === d
+                    ? "bg-slate-900 text-white border-slate-900 font-semibold"
+                    : "bg-white text-slate-600 border-slate-200"
+                }`}
+              >
+                {dayjs(d).format("DD MMM")}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <Input
+            prefix={<Search size={14} className="text-slate-400 mr-1" />}
+            placeholder="Case, party or advocate"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onPressEnter={() => void runSearch()}
+            allowClear
+            size="large"
+            className="flex-1"
+          />
+          <Button
+            size="large"
+            icon={<SlidersHorizontal size={16} />}
+            onClick={() => setMobileFiltersOpen(true)}
+            className="shrink-0"
+          >
+            Filters
+            {hasFilters && (
+              <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-slate-900 px-1 text-[9px] text-white">
+                !
+              </span>
+            )}
+          </Button>
+        </div>
+      </div>
 
       {/* Modern Filter Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-xs space-y-4">
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-xs space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div>
             <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
@@ -352,7 +432,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
           />
 
           <span className="text-xs text-slate-400">
-            Showing <strong className="text-slate-700">{records.length}</strong> matching cases
+            Showing <strong className="text-slate-700">{totalRecords}</strong> matching cases
           </span>
         </div>
       </div>
@@ -382,7 +462,7 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             </div>
           ) : (
             <div className="space-y-2.5">
-              {records.slice((mobilePage - 1) * 15, mobilePage * 15).map((rec, idx) => (
+              {records.map((rec, idx) => (
                 <button
                   key={`${rec.case_number}_${rec.court_hall}_${idx}`}
                   type="button"
@@ -429,15 +509,15 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
                 </button>
               ))}
 
-              {records.length > 15 && (
+              {totalRecords > 15 && (
                 <div className="pt-2 flex justify-center">
                   <Pagination
                     simple
                     size="small"
                     current={mobilePage}
                     pageSize={15}
-                    total={records.length}
-                    onChange={(p) => setMobilePage(p)}
+                    total={totalRecords}
+                    onChange={(p) => void runSearch({ page: p })}
                   />
                 </div>
               )}
@@ -473,7 +553,10 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             ),
           }}
           pagination={{
+            current: mobilePage,
             pageSize: 15,
+            total: totalRecords,
+            onChange: (page) => void runSearch({ page }),
             showTotal: (total, range) => (
               <span className="text-xs text-slate-400">
                 {range[0]}-{range[1]} of {total} cases
@@ -575,6 +658,93 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         />
         </div>
       </div>
+
+      <Drawer
+        title="Filter cases"
+        placement="bottom"
+        open={mobileFiltersOpen}
+        onClose={() => setMobileFiltersOpen(false)}
+        height="min(680px, calc(100dvh - 56px))"
+        styles={{ header: { borderBottom: "1px solid #f1f5f9" }, body: { padding: 16 } }}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Lawyer / Advocate
+            </label>
+            <Input
+              placeholder="Lawyer name"
+              value={lawyerName}
+              onChange={(e) => setLawyerName(e.target.value)}
+              allowClear
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Court Hall
+            </label>
+            <Input
+              placeholder="e.g. SCCH12"
+              value={courtHall}
+              onChange={(e) => setCourtHall(e.target.value)}
+              allowClear
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              District
+            </label>
+            <Select
+              className="w-full"
+              placeholder="All Districts"
+              value={district}
+              onChange={setDistrict}
+              allowClear
+              showSearch
+              options={districts.map((d) => ({ label: d, value: d }))}
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+              Court
+            </label>
+            <Select
+              className="w-full"
+              placeholder="All Courts"
+              value={courtName}
+              onChange={setCourtName}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              options={courtOptions}
+            />
+          </div>
+          <div className="flex gap-2 pt-2">
+            {hasFilters && (
+              <Button
+                className="flex-1"
+                onClick={() => {
+                  handleReset();
+                  setMobileFiltersOpen(false);
+                }}
+              >
+                Clear
+              </Button>
+            )}
+            <Button
+              type="primary"
+              className="flex-1 bg-slate-900"
+              icon={<Search size={14} />}
+              onClick={() => {
+                void runSearch();
+                setMobileFiltersOpen(false);
+              }}
+            >
+              Apply Filters
+            </Button>
+          </div>
+        </div>
+      </Drawer>
 
       <CaseDetailModal record={selectedCase} onClose={() => setSelectedCase(null)} />
       <LawyerCauseListModal

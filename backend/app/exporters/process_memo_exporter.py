@@ -114,9 +114,10 @@ def _format_court_hall_label(court_hall_number: str) -> str:
     raw = (court_hall_number or "").strip().upper()
     if not raw:
         return "SCCH-____"
-    if raw.startswith("SCCH"):
-        suffix = raw[4:].lstrip(" .-")
-        return f"SCCH-{suffix}" if suffix else "SCCH-____"
+    for prefix in ("SCCH", "ACJM"):
+        if raw.startswith(prefix):
+            suffix = raw[len(prefix):].lstrip(" .-")
+            return f"{prefix}-{suffix}" if suffix else f"{prefix}-____"
     return f"SCCH-{raw}"
 
 
@@ -344,7 +345,7 @@ def _render_process_memo_page(
 
     # 1. Court Title (single unified font & size so SCCH number matches surrounding text cleanly)
     hall_label = _format_court_hall_label(item.court_hall_number)
-    header_text = f"IN THE COURT OF THE HON’BLE {hall_label} & ACJM AT BANGALORE"
+    header_text = f"IN THE COURT OF THE HON’BLE {hall_label} AT BANGALORE"
     header_size = 12.0
     max_header_w = RIGHT_MARGIN - LEFT_MARGIN
     while header_size > 9.5 and canvas.text_width(header_text, header_size, bold=True) > max_header_w:

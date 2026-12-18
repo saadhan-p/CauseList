@@ -148,14 +148,11 @@ def search_causelist(
     query: Optional[str] = Query(None),
     sort_by: Optional[str] = Query(None),
     sort_order: str = Query("asc"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
 ):
-    records = causelist_service.get_records(
+    records, total = causelist_service.search_records(
         hearing_date,
-        district=district,
-        court_name=court_name,
-    )
-    filtered = filter_records(
-        records=records,
         lawyer_name=lawyer_name,
         court_hall=court_hall,
         district=district,
@@ -163,8 +160,18 @@ def search_causelist(
         query=query,
         sort_by=sort_by,
         sort_order=sort_order,
+        page=page,
+        page_size=page_size,
     )
-    return JSONResponse(content=[r.model_dump() for r in filtered])
+    return JSONResponse(
+        content={
+            "items": [r.model_dump() for r in records],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        },
+        headers={"Cache-Control": "private, max-age=30"},
+    )
 
 
 @router.get("/causelist/summary", response_model=DailySummaryResponse)
@@ -265,4 +272,3 @@ def preview_process_memo(payload: ProcessMemoBatchRequest):
         "rendered_pages": len(preview_pages),
         "preview_pages": preview_pages,
     }
-

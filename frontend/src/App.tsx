@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Database,
   ExternalLink,
-  FileSpreadsheet,
   History,
   LayoutDashboard,
   ListFilter,
@@ -32,8 +31,7 @@ import {
 } from "react-router-dom";
 import { CauseList } from "./pages/CauseList";
 import { EasyCourtsLogo } from "./components/EasyCourtsLogo";
-import { MobileBottomNav, MobileHistoryButtons } from "./components/MobileBottomNav";
-import { useMobileHistory } from "./hooks/useMobileHistory";
+import { MobileBottomNav } from "./components/MobileBottomNav";
 import { applyAdminSeo, applyRouteSeoAndTrack } from "./utils/seo";
 import {
   getAdminAuthStatus,
@@ -46,26 +44,17 @@ import type { AuditLogEntry, FetchCauseListResponse } from "./types/causelist";
 const Dashboard = lazy(() =>
   import("./pages/Dashboard").then((m) => ({ default: m.Dashboard }))
 );
-const Reports = lazy(() =>
-  import("./pages/Reports").then((m) => ({ default: m.Reports }))
-);
-const ExcelFiller = lazy(() =>
-  import("./pages/ExcelFiller").then((m) => ({ default: m.ExcelFiller }))
-);
-
-type AdminTabKey = "overview" | "fetch" | "errors" | "database" | "traffic";
+type AdminTabKey = "overview" | "fetch" | "errors" | "database" | "analytics" | "traffic";
 
 /**
- * Standalone Public / Lawyer Portal layout ('/' and '/reports').
+ * Standalone Public / Lawyer Portal layout ('/' and public court routes).
  * Contains zero Admin ingestion, database, or feed management controls.
  */
 function PublicShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { canGoBack, canGoForward, goBack, goForward } = useMobileHistory();
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [searchQuery, setSearchQuery] = useState("");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     applyRouteSeoAndTrack(location.pathname);
@@ -77,17 +66,6 @@ function PublicShell() {
       label: "Cause List",
       icon: <ListFilter size={16} />,
       badge: "Roster",
-    },
-    {
-      key: "/reports",
-      label: "Analytics",
-      icon: <BarChart3 size={16} />,
-    },
-    {
-      key: "/excel-filler",
-      label: "Excel Filler",
-      icon: <FileSpreadsheet size={16} />,
-      badge: "XLSX",
     },
   ];
 
@@ -104,7 +82,6 @@ function PublicShell() {
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <Link
               to="/"
-              onClick={() => setMobileNavOpen(false)}
               className="flex items-center gap-2.5 text-slate-900 no-underline"
             >
               <EasyCourtsLogo size={28} className="shrink-0 shadow-xs" />
@@ -135,7 +112,6 @@ function PublicShell() {
                       key={item.key}
                       onClick={() => {
                         navigate(item.key);
-                        setMobileNavOpen(false);
                       }}
                       className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
                         isActive
@@ -186,43 +162,14 @@ function PublicShell() {
         {renderPublicSidebar()}
       </aside>
 
-      {/* Mobile Drawer */}
-      <Drawer
-        placement="left"
-        open={mobileNavOpen}
-        onClose={() => setMobileNavOpen(false)}
-        width={260}
-        closable={false}
-        styles={{ body: { padding: 0 } }}
-      >
-        {renderPublicSidebar()}
-      </Drawer>
-
       {/* Public Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="min-h-14 bg-white border-b border-slate-200/80 px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5 sticky top-0 z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            <MobileHistoryButtons
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              onBack={goBack}
-              onForward={goForward}
-            />
-            <button
-              onClick={() => setMobileNavOpen(true)}
-              aria-label="Open menu"
-              className="hidden md:flex lg:hidden p-1.5 -ml-1 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 bg-white items-center justify-center cursor-pointer"
-            >
-              <Menu size={17} />
-            </button>
-            <div className="flex sm:hidden items-center gap-2 min-w-0">
-              <EasyCourtsLogo size={24} className="shrink-0" />
-              <span className="font-bold text-xs text-slate-900 truncate">
-                {location.pathname === "/reports"
-                  ? "Analytics"
-                  : location.pathname === "/excel-filler"
-                  ? "Excel Filler"
-                  : "Cause List"}
+          <div className="relative flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 min-w-0 sm:min-h-10">
+            <div className="flex sm:hidden items-center justify-center gap-2.5 min-w-0">
+              <EasyCourtsLogo size={32} className="shrink-0" />
+              <span className="font-bold text-base text-slate-900 truncate">
+                Cause List
               </span>
             </div>
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500">
@@ -231,16 +178,12 @@ function PublicShell() {
               <span className="text-slate-400">Karnataka Judiciary</span>
               <ChevronRight size={13} className="text-slate-300" />
               <span className="font-semibold text-slate-800">
-                {location.pathname === "/reports"
-                  ? "Analytics & Reports"
-                  : location.pathname === "/excel-filler"
-                  ? "Excel Sheet Case Filler"
-                  : "Cause List Roster"}
+                Cause List Roster
               </span>
             </div>
           </div>
 
-          <div className="w-full sm:w-auto flex items-center gap-2">
+          <div className="hidden sm:flex w-full sm:w-auto items-center gap-2">
             <Input
               prefix={<Search size={13} className="text-slate-400 mr-1" />}
               placeholder="Search case, party, advocate..."
@@ -253,7 +196,7 @@ function PublicShell() {
           </div>
         </header>
 
-        <main className="p-3.5 sm:p-6 pb-20 md:pb-6 max-w-7xl w-full mx-auto flex-1">
+        <main className="p-3.5 sm:p-6 pb-6 max-w-7xl w-full mx-auto flex-1">
           <Suspense
             fallback={
               <div className="py-20 flex items-center justify-center">
@@ -273,48 +216,12 @@ function PublicShell() {
                 }
               />
               <Route path="/causelist" element={<Navigate to="/" replace />} />
-              <Route
-                path="/reports"
-                element={<Reports selectedDate={selectedDate} onDateChange={setSelectedDate} />}
-              />
-              <Route path="/excel-filler" element={<ExcelFiller />} />
+              <Route path="/reports" element={<Navigate to="/admin?tab=analytics" replace />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
         </main>
 
-        <MobileBottomNav
-          items={[
-            {
-              key: "/",
-              label: "Cause List",
-              icon: <ListFilter size={16} />,
-              active: location.pathname === "/" || location.pathname === "/causelist",
-              onClick: () => navigate("/"),
-            },
-            {
-              key: "/reports",
-              label: "Analytics",
-              icon: <BarChart3 size={16} />,
-              active: location.pathname === "/reports",
-              onClick: () => navigate("/reports"),
-            },
-            {
-              key: "/excel-filler",
-              label: "Excel",
-              icon: <FileSpreadsheet size={16} />,
-              active: location.pathname === "/excel-filler",
-              onClick: () => navigate("/excel-filler"),
-            },
-            {
-              key: "more",
-              label: "Menu",
-              icon: <Menu size={16} />,
-              active: mobileNavOpen,
-              onClick: () => setMobileNavOpen(true),
-            },
-          ]}
-        />
       </div>
     </div>
   );
@@ -326,7 +233,6 @@ function PublicShell() {
  */
 function AdminShell() {
   const location = useLocation();
-  const { canGoBack, canGoForward, goBack, goForward } = useMobileHistory();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [latestFetch, setLatestFetch] = useState<FetchCauseListResponse | null>(null);
@@ -352,7 +258,10 @@ function AdminShell() {
   const stateTab = (location.state as { tab?: AdminTabKey } | null)?.tab ?? null;
   const rawTab = tabParam || stateTab || "overview";
   const activeTab: AdminTabKey =
-    rawTab === "errors" || rawTab === "database" || rawTab === "traffic"
+    rawTab === "errors" ||
+    rawTab === "database" ||
+    rawTab === "analytics" ||
+    rawTab === "traffic"
       ? rawTab
       : "overview";
 
@@ -586,6 +495,22 @@ function AdminShell() {
                     Live
                   </span>
                 </button>
+                <button
+                  onClick={() => selectAdminTab("analytics")}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+                    activeTab === "analytics"
+                      ? "bg-slate-100 text-slate-900 font-semibold"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <BarChart3
+                      size={15}
+                      className={activeTab === "analytics" ? "text-slate-900" : "text-slate-400"}
+                    />
+                    <span>Judicial Analytics</span>
+                  </div>
+                </button>
               </nav>
             </div>
 
@@ -638,6 +563,8 @@ function AdminShell() {
         return "Errors & Diagnostics";
       case "database":
         return "PostgreSQL Database Viewer";
+      case "analytics":
+        return "Judicial Analytics";
       case "traffic":
         return "Traffic & SEO Analytics";
       default:
@@ -769,13 +696,7 @@ function AdminShell() {
       {/* Admin Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="min-h-14 bg-white border-b border-slate-200/80 px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            <MobileHistoryButtons
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              onBack={goBack}
-              onForward={goForward}
-            />
+          <div className="flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 min-w-0">
             <button
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open admin menu"
@@ -884,6 +805,13 @@ function AdminShell() {
               icon: <Activity size={16} />,
               active: rawTab === "traffic",
               onClick: () => selectAdminTab("traffic"),
+            },
+            {
+              key: "analytics",
+              label: "Analytics",
+              icon: <BarChart3 size={16} />,
+              active: rawTab === "analytics",
+              onClick: () => selectAdminTab("analytics"),
             },
           ]}
         />

@@ -100,6 +100,13 @@ class FetchJobStatusResponse(BaseModel):
     error: Optional[str] = None
 
 
+class CauseListSearchResponse(BaseModel):
+    items: List[CauseListRecord]
+    total: int
+    page: int
+    page_size: int
+
+
 class DailySummaryResponse(BaseModel):
     hearing_date: str
     is_complete: bool
@@ -167,5 +174,3 @@ class ProcessMemoBatchRequest(BaseModel):
     lawyer_name: str = Field(default="", max_length=200)
     hearing_date: str = Field(default="", max_length=32)
     items: List[ProcessMemoItem] = Field(..., max_length=100)
-
-

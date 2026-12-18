@@ -174,13 +174,14 @@ export function LawyerCauseListModal({
           searchCauseList({
             hearing_date: date,
             lawyer_name: n,
+            page_size: 100,
           })
         )
       );
 
       const dedupedMap = new Map<string, CauseListRecord>();
       for (const list of results) {
-        for (const rec of list) {
+        for (const rec of list.items) {
           const key = `${rec.hearing_date}::${rec.court_hall}::${rec.case_number}::${rec.petitioner}::${rec.respondent}`;
           if (!dedupedMap.has(key)) {
             dedupedMap.set(key, rec);
@@ -188,11 +189,11 @@ export function LawyerCauseListModal({
         }
       }
       const records = Array.from(dedupedMap.values());
-      const displayLabel = names.join(", ");
+      const displayLabel = names[0];
       setMatchedRecords(records);
       setSearchedLawyer(displayLabel);
       if (records.length === 0) {
-        message.info(`No cause list records found for "${displayLabel}" on ${date}.`);
+        message.info(`No cause list records found for "${names.join(", ")}" on ${date}.`);
       }
     } catch {
       message.error("Failed to load records for the lawyer.");

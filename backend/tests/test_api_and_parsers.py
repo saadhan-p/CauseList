@@ -296,11 +296,32 @@ def test_fetch_search_reports_and_exports(monkeypatch):
     assert len(memo_doc[0].get_images()) == 0
     assert len(memo_doc[1].get_images()) == 0
     assert "SCCH-11" in p1_text
+    assert "& ACJM" not in p1_text
     assert "₹2" in p1_text
     assert "Advocate for Complainant" in p1_text
     assert "Raj" not in p1_text
     assert "SCCH-12" in p2_text
     assert "₹3" in p2_text
+
+    acjm_resp = client.post(
+        "/api/export/process-memo",
+        json={
+            "hearing_date": "2026-12-05",
+            "items": [
+                {
+                    "court_hall_number": "ACJM-26",
+                    "case_prefix": "CC",
+                    "case_number_part": "13271",
+                    "case_year": "2025",
+                }
+            ],
+        },
+    )
+    assert acjm_resp.status_code == 200
+    acjm_doc = pymupdf.open(stream=acjm_resp.content, filetype="pdf")
+    acjm_text = acjm_doc[0].get_text().replace("\xa0", " ").replace("\xad", "-")
+    assert "ACJM-26" in acjm_text
+    assert "SCCH-" not in acjm_text
 
     preview_resp = client.post(
         "/api/export/process-memo/preview",
@@ -328,4 +349,3 @@ def test_fetch_search_reports_and_exports(monkeypatch):
     assert preview_data["total_pages"] == 1
     assert preview_data["rendered_pages"] == 1
     assert preview_data["preview_pages"][0].startswith("data:image/png;base64,")
-

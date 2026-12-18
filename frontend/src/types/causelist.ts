@@ -110,6 +110,17 @@ export interface SearchFilters {
   district?: string;
   court_name?: string;
   query?: string;
+  page?: number;
+  page_size?: number;
+  sort_by?: string;
+  sort_order?: "asc" | "desc";
+}
+
+export interface CauseListSearchResponse {
+  items: CauseListRecord[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface DbTableInfo {
@@ -404,5 +415,4 @@ export interface LivePushResponse {
   pruned_dates: string[];
   live_dates_remaining: { hearing_date: string; count: number }[];
 }
-
 

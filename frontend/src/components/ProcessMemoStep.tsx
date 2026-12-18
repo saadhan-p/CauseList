@@ -172,8 +172,11 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onB
   );
 
   function toPayloadItem(r: EditableMemoRow): ProcessMemoItem {
+    const hallNumber = r.court_hall_number.trim();
     return {
-      court_hall_number: r.court_hall_number,
+      court_hall_number: /^ACJM\b/i.test(r.originalCourtHall.trim())
+        ? `ACJM-${hallNumber}`
+        : hallNumber,
       case_prefix: r.case_prefix,
       case_number_part: r.case_number_part,
       case_year: r.case_year,

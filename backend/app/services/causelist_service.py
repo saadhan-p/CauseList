@@ -9,6 +9,7 @@ from app.db import (
     load_collection,
     load_records,
     save_collection,
+    search_records_paginated,
     upsert_fetch_job_db,
 )
 from app.models import (
@@ -415,6 +416,33 @@ class CauseListService:
         court_name: Optional[str] = None,
     ) -> List[CauseListRecord]:
         return load_records(hearing_date, district=district, court_name=court_name)
+
+    def search_records(
+        self,
+        hearing_date: str,
+        *,
+        lawyer_name: Optional[str] = None,
+        court_hall: Optional[str] = None,
+        district: Optional[str] = None,
+        court_name: Optional[str] = None,
+        query: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_order: str = "asc",
+        page: int = 1,
+        page_size: int = 50,
+    ):
+        return search_records_paginated(
+            hearing_date,
+            lawyer_name=lawyer_name,
+            court_hall=court_hall,
+            district=district,
+            court_name=court_name,
+            query=query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size,
+        )
 
     def get_stored_dates(self) -> List[str]:
         return list_stored_dates()

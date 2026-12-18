@@ -13,18 +13,6 @@ const ROUTE_SEO: Record<string, RouteSeoMeta> = {
       "Search daily Bengaluru & Karnataka court cause lists across CMM, City Civil, Nyaya Degula, Small Causes, Mayo Hall & Commercial Court, and generate Lawyer Lists & Process Memo PDFs.",
     robots: "index, follow",
   },
-  "/excel-filler": {
-    title: "Bulk Excel Case Filler — EasyCourts",
-    description:
-      "Upload a case Excel workbook to scrape live Bengaluru eCourts status, hearing dates, parties, and download a 22-column court report.",
-    robots: "index, follow",
-  },
-  "/reports": {
-    title: "Court Analytics & Frequent Lawyers — EasyCourts",
-    description:
-      "View daily court hall workload, case stage distributions, and frequent advocate appearance summaries across Karnataka courts.",
-    robots: "index, follow",
-  },
 };
 
 function setMetaTag(attr: "name" | "property", key: string, content: string): void {

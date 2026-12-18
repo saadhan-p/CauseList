@@ -41,6 +41,7 @@ import { EasyCourtsLogo } from "../components/EasyCourtsLogo";
 import { EcourtsSyncPanel } from "../components/EcourtsSyncPanel";
 import { ErrorsDiagnosticsViewer } from "../components/ErrorsDiagnosticsViewer";
 import { TrafficAnalyticsViewer } from "../components/TrafficAnalyticsViewer";
+import { Reports } from "./Reports";
 import { getCourtHolidayReason } from "../utils/courtHolidays";
 import {
   buildCollectionDiagnostics,
@@ -111,7 +112,7 @@ export function Dashboard({
   const [livePushStatus, setLivePushStatus] = useState<LivePushStatusResponse | null>(null);
   const [pushingLive, setPushingLive] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "fetch" | "errors" | "database" | "traffic">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "fetch" | "errors" | "database" | "analytics" | "traffic">("overview");
   const [keepDays, setKeepDays] = useState<number>(3);
   const [fetchModalOpen, setFetchModalOpen] = useState(false);
   const [fetchJob, setFetchJob] = useState<FetchJobStatusResponse | null>(null);
@@ -138,20 +139,20 @@ export function Dashboard({
     selectedDate === todayStr ? "today" : selectedDate === tomorrowStr ? "tomorrow" : "custom";
 
   useEffect(() => {
-    const qTab = searchParams.get("tab") as "overview" | "fetch" | "errors" | "database" | "traffic" | null;
-    if (qTab && ["overview", "fetch", "errors", "database", "traffic"].includes(qTab)) {
+    const qTab = searchParams.get("tab") as "overview" | "fetch" | "errors" | "database" | "analytics" | "traffic" | null;
+    if (qTab && ["overview", "fetch", "errors", "database", "analytics", "traffic"].includes(qTab)) {
       setActiveTab(qTab);
       return;
     }
-    if (location.state && (location.state as { tab?: "overview" | "fetch" | "errors" | "database" | "traffic" }).tab) {
-      const sTab = (location.state as { tab: "overview" | "fetch" | "errors" | "database" | "traffic" }).tab;
-      if (["overview", "fetch", "errors", "database", "traffic"].includes(sTab)) {
+    if (location.state && (location.state as { tab?: "overview" | "fetch" | "errors" | "database" | "analytics" | "traffic" }).tab) {
+      const sTab = (location.state as { tab: "overview" | "fetch" | "errors" | "database" | "analytics" | "traffic" }).tab;
+      if (["overview", "fetch", "errors", "database", "analytics", "traffic"].includes(sTab)) {
         setActiveTab(sTab);
       }
     }
   }, [location.state, searchParams]);
 
-  function switchTab(tab: "overview" | "fetch" | "errors" | "database" | "traffic") {
+  function switchTab(tab: "overview" | "fetch" | "errors" | "database" | "analytics" | "traffic") {
     setActiveTab(tab);
     setSearchParams({ tab }, { replace: true });
   }
@@ -723,6 +724,8 @@ export function Dashboard({
         <div className="lg:col-span-9 space-y-5">
           {activeTab === "database" ? (
             <DbVerificationViewer />
+          ) : activeTab === "analytics" ? (
+            <Reports selectedDate={selectedDate} onDateChange={onDateChange} />
           ) : activeTab === "traffic" ? (
             <TrafficAnalyticsViewer />
           ) : activeTab === "errors" ? (

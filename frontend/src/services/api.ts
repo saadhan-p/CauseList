@@ -5,7 +5,7 @@ import type {
   AuditLogEntry,
   BulkEnrichJobStatus,
   BulkReportItem,
-  CauseListRecord,
+  CauseListSearchResponse,
   ChannelAccessType,
   ChannelConfig,
   CollectionSource,
@@ -405,7 +405,7 @@ export async function getStoredCollection(
   return data;
 }
 
-export async function searchCauseList(filters: SearchFilters): Promise<CauseListRecord[]> {
+export async function searchCauseList(filters: SearchFilters): Promise<CauseListSearchResponse> {
   const { data } = await api.get("/api/causelist/search", { params: filters });
   return data;
 }
@@ -522,5 +522,3 @@ export async function pushDateToLive(
   });
   return data;
 }
-
-

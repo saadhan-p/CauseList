@@ -332,6 +332,74 @@ def load_records(
     return result
 
 
+def search_records_paginated(
+    hearing_date: str,
+    *,
+    lawyer_name: Optional[str] = None,
+    court_hall: Optional[str] = None,
+    district: Optional[str] = None,
+    court_name: Optional[str] = None,
+    query: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    sort_order: str = "asc",
+    page: int = 1,
+    page_size: int = 50,
+) -> Tuple[List[CauseListRecord], int]:
+    page = max(1, page)
+    page_size = max(1, min(page_size, 100))
+
+    with get_session() as session:
+        stmt = select(CauseListRecordModel).where(
+            CauseListRecordModel.hearing_date == hearing_date
+        )
+
+        if lawyer_name and lawyer_name.strip():
+            needle = f"%{lawyer_name.strip()}%"
+            stmt = stmt.where(CauseListRecordModel.lawyer_name.ilike(needle))
+        if court_hall and court_hall.strip():
+            stmt = stmt.where(CauseListRecordModel.court_hall.ilike(f"%{court_hall.strip()}%"))
+        if district and district.strip():
+            stmt = stmt.where(CauseListRecordModel.district.ilike(f"%{district.strip()}%"))
+        if court_name and court_name.strip():
+            stmt = stmt.where(CauseListRecordModel.court_name.ilike(f"%{court_name.strip()}%"))
+        if query and query.strip():
+            needle = f"%{query.strip()}%"
+            stmt = stmt.where(or_(
+                CauseListRecordModel.case_number.ilike(needle),
+                CauseListRecordModel.petitioner.ilike(needle),
+                CauseListRecordModel.respondent.ilike(needle),
+                CauseListRecordModel.lawyer_name.ilike(needle),
+                CauseListRecordModel.judge_name.ilike(needle),
+                CauseListRecordModel.court_name.ilike(needle),
+            ))
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = int(session.execute(count_stmt).scalar_one())
+
+        allowed_sort_fields = {
+            "case_number": CauseListRecordModel.case_number,
+            "court_hall": CauseListRecordModel.court_hall,
+            "district": CauseListRecordModel.district,
+            "court_name": CauseListRecordModel.court_name,
+            "lawyer_name": CauseListRecordModel.lawyer_name,
+            "case_stage": CauseListRecordModel.case_stage,
+            "judge_name": CauseListRecordModel.judge_name,
+        }
+        if sort_by in allowed_sort_fields:
+            sort_column = allowed_sort_fields[sort_by]
+            stmt = stmt.order_by(
+                sort_column.desc() if sort_order.lower() == "desc" else sort_column.asc()
+            )
+        else:
+            stmt = stmt.order_by(CauseListRecordModel.id.asc())
+
+        rows = session.execute(
+            stmt.offset((page - 1) * page_size).limit(page_size)
+        ).scalars().all()
+
+    return [_model_to_record(row) for row in rows], total
+
+
 def load_collection(hearing_date: str) -> Optional[FetchCauseListResponse]:
     with get_session() as session:
         meta = session.get(DailyCollectionModel, hearing_date)
