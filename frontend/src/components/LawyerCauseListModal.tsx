@@ -14,7 +14,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { getFrequentLawyers, searchCauseList } from "../services/api";
+import { getFrequentLawyers, getLawyerReport, searchCauseList } from "../services/api";
 import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
 import { ProcessMemoStep } from "./ProcessMemoStep";
 
@@ -59,6 +59,7 @@ export function LawyerCauseListModal({
   const [copied, setCopied] = useState(false);
   const [step, setStep] = useState<"list" | "memo">("list");
   const [frequentLawyers, setFrequentLawyers] = useState<FrequentLawyerItem[]>([]);
+  const [allDateLawyers, setAllDateLawyers] = useState<string[]>([]);
   const hasPrintableSheet = Boolean(
     open && step === "list" && searchedLawyer && matchedRecords.length > 0
   );
@@ -116,6 +117,15 @@ export function LawyerCauseListModal({
       })
       .catch(() => {
         if (active) setFrequentLawyers([]);
+      });
+    void getLawyerReport(hearingDate)
+      .then((items) => {
+        if (active) {
+          setAllDateLawyers(items.map((i) => i.lawyer_name).filter(Boolean));
+        }
+      })
+      .catch(() => {
+        if (active) setAllDateLawyers([]);
       });
     return () => {
       active = false;
@@ -315,8 +325,24 @@ export function LawyerCauseListModal({
   }
 
   const lawyerOptions = useMemo(() => {
-    return availableLawyers.map((name) => ({ value: name, label: name }));
-  }, [availableLawyers]);
+    const seen = new Set<string>();
+    const options: { value: string; label: string }[] = [];
+    for (const item of frequentLawyers) {
+      const name = item.lawyer_name?.trim();
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        options.push({ value: name, label: `${name} (${item.total_cases})` });
+      }
+    }
+    for (const name of [...allDateLawyers, ...availableLawyers]) {
+      const clean = name?.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        options.push({ value: clean, label: clean });
+      }
+    }
+    return options;
+  }, [frequentLawyers, allDateLawyers, availableLawyers]);
 
   function renderSheetContent() {
     return (
@@ -513,7 +539,7 @@ export function LawyerCauseListModal({
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {frequentLawyers.length > 0
-                  ? frequentLawyers.map((item) => {
+                  ? frequentLawyers.slice(0, 8).map((item) => {
                       const isSelected = selectedNames.some(
                         (n) =>
                           n.trim().toLowerCase() ===
