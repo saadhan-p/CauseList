@@ -12,7 +12,6 @@ import {
   ExternalLink,
   History,
   LayoutDashboard,
-  ListFilter,
   LogOut,
   Menu,
   RefreshCw,
@@ -26,7 +25,6 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
   useSearchParams,
 } from "react-router-dom";
 import { CauseList } from "./pages/CauseList";
@@ -51,7 +49,6 @@ type AdminTabKey = "overview" | "fetch" | "errors" | "database" | "analytics" | 
  * Contains zero Admin ingestion, database, or feed management controls.
  */
 function PublicShell() {
-  const navigate = useNavigate();
   const location = useLocation();
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [searchQuery, setSearchQuery] = useState("");
@@ -60,111 +57,24 @@ function PublicShell() {
     applyRouteSeoAndTrack(location.pathname);
   }, [location.pathname]);
 
-  const navItems = [
-    {
-      key: "/",
-      label: "Cause List",
-      icon: <ListFilter size={16} />,
-      badge: "Roster",
-    },
-  ];
 
-  function handleQuickSearch(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter" && searchQuery.trim()) {
-      navigate(`/?q=${encodeURIComponent(searchQuery.trim())}`);
-    }
-  }
-
-  function renderPublicSidebar() {
-    return (
-      <div className="flex flex-col justify-between h-full">
-        <div>
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <Link
-              to="/"
-              className="flex items-center gap-2.5 text-slate-900 no-underline"
-            >
-              <EasyCourtsLogo size={28} className="shrink-0 shadow-xs" />
-              <div className="flex flex-col">
-                <span className="font-bold text-sm tracking-tight text-slate-900 leading-none">
-                  EasyCourts
-                </span>
-                <span className="text-[10px] text-slate-400 font-medium tracking-wide mt-0.5">
-                  Karnataka Judiciary
-                </span>
-              </div>
-            </Link>
-            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.5 rounded">
-              Live
-            </span>
-          </div>
-
-          <div className="px-3 py-4 space-y-6">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
-                LAWYER WORKSPACE
-              </div>
-              <nav className="space-y-0.5">
-                {navItems.map((item) => {
-                  const isActive = location.pathname === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      onClick={() => {
-                        navigate(item.key);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                        isActive
-                          ? "bg-slate-100 text-slate-900 font-semibold"
-                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <span className={isActive ? "text-slate-900" : "text-slate-400"}>
-                          {item.icon}
-                        </span>
-                        <span>{item.label}</span>
-                      </div>
-                      {item.badge && (
-                        <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-                            isActive
-                              ? "bg-white text-slate-800 shadow-xs"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-3 m-3 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center gap-3">
-          <EasyCourtsLogo size={32} className="shrink-0" />
-          <div className="overflow-hidden leading-tight flex-1">
-            <div className="text-xs font-semibold text-slate-900 truncate">EasyCourts</div>
-            <div className="text-[10px] text-slate-400 truncate">Public Cause List Portal</div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-slate-800 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-60 bg-white border-r border-slate-200/80 flex-col justify-between shrink-0 select-none z-20">
-        {renderPublicSidebar()}
-      </aside>
-
       {/* Public Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="min-h-14 bg-white border-b border-slate-200/80 px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5 sticky top-0 z-10">
+        <div className="bg-white border-b border-slate-200/80 px-4 py-3 flex items-center justify-center gap-3">
+          <EasyCourtsLogo size={42} className="shrink-0" />
+          <div className="leading-tight">
+            <div className="font-bold text-lg text-slate-900 tracking-tight">
+              EasyCourts
+            </div>
+            <div className="text-[11px] text-slate-500 font-medium">
+              Karnataka Judiciary
+            </div>
+          </div>
+        </div>
+        <header className="hidden min-h-14 bg-white border-b border-slate-200/80 px-3.5 py-2 flex-wrap items-center justify-between gap-2.5 sticky top-0 z-10">
           <div className="relative flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 min-w-0 sm:min-h-10">
             <div className="flex sm:hidden items-center justify-center gap-2.5 min-w-0">
               <EasyCourtsLogo size={32} className="shrink-0" />
@@ -189,7 +99,6 @@ function PublicShell() {
               placeholder="Search case, party, advocate..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={handleQuickSearch}
               size="small"
               className="w-full sm:w-64 text-xs bg-slate-50 border-slate-200 rounded-lg hover:bg-white focus:bg-white transition-colors"
             />

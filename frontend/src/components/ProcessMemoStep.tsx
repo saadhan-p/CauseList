@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Input, Select, Spin, Tag, message } from "antd";
 import dayjs from "dayjs";
-import { ArrowLeft, Download, ExternalLink, Eye, FileText, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, Eye, FileText, Printer, RefreshCw } from "lucide-react";
 import {
   exportProcessMemoPdf,
   generateProcessMemoPdfBlob,
@@ -51,7 +51,7 @@ function parseCaseParts(caseNumber: string): { prefix: string; num: string; year
   return { prefix: "CC", num: cleaned, year: "" };
 }
 
-function isProcessMemoStage(caseStage: string): boolean {
+export function isProcessMemoStage(caseStage: string): boolean {
   const upper = (caseStage || "").trim().toUpperCase();
   return (
     upper.includes("FOR STEPS") ||
@@ -103,6 +103,7 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onB
   const [batchDate, setBatchDate] = useState<string>(formattedDefaultDate);
   const [batchFee, setBatchFee] = useState<"₹2" | "₹3">("₹2");
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const [printingAll, setPrintingAll] = useState(false);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   // Live PDF preview state
@@ -337,6 +338,37 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onB
     }
   }
 
+  async function handlePrintAll() {
+    const chosen = visibleRows.filter((r) => r.selected);
+    if (chosen.length === 0) {
+      message.warning("Select at least one case to print the Process Memo PDF.");
+      return;
+    }
+    setPrintingAll(true);
+    try {
+      const blob = await generateProcessMemoPdfBlob({
+        lawyer_name: lawyerName,
+        hearing_date: hearingDate,
+        items: chosen.map(toPayloadItem),
+      });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank");
+      if (win) {
+        win.addEventListener("load", () => {
+          win.focus();
+          win.print();
+        });
+      } else {
+        message.info("Popup blocked — please allow popups to print directly.");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      message.error("Failed to prepare Process Memo PDF for printing.");
+    } finally {
+      setPrintingAll(false);
+    }
+  }
+
   async function handleDownloadSingle(row: EditableMemoRow) {
     setDownloadingKey(row.key);
     try {
@@ -366,30 +398,40 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onB
             <div className="text-xs font-bold text-slate-900">
               Fill Process Memo Forms — {lawyerName}
             </div>
-            <div className="text-[11px] text-slate-500">
+            <div className="hidden sm:block text-[11px] text-slate-500">
               Edit any case on the left and inspect the live Process Memo PDF on the right.
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto sm:ml-auto shrink-0">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center justify-end gap-2 w-full sm:w-auto sm:ml-auto shrink-0">
           <Button
-            size="middle"
-            icon={<Eye size={15} />}
+            size="large"
+            icon={<Eye size={16} />}
             disabled={selectedVisibleCount === 0}
             onClick={handlePreviewAllSelected}
-            className="text-sm font-medium h-9 px-4"
+            className="w-full sm:w-auto text-sm font-semibold h-10 px-4 flex items-center justify-center"
           >
             Preview All ({selectedVisibleCount})
           </Button>
           <Button
+            size="large"
+            icon={<Printer size={16} />}
+            loading={printingAll}
+            disabled={selectedVisibleCount === 0}
+            onClick={handlePrintAll}
+            className="w-full sm:w-auto text-sm font-semibold h-10 px-4 flex items-center justify-center"
+          >
+            Print ({selectedVisibleCount})
+          </Button>
+          <Button
             type="primary"
-            size="middle"
-            icon={<Download size={15} />}
+            size="large"
+            icon={<Download size={16} />}
             loading={downloadingAll}
             disabled={selectedVisibleCount === 0}
             onClick={handleDownloadAll}
-            className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold h-9 px-4"
+            className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold h-10 px-4 flex items-center justify-center"
           >
             Download Filled PDF ({selectedVisibleCount}{" "}
             {selectedVisibleCount === 1 ? "page" : "pages"})

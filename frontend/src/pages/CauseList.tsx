@@ -55,6 +55,8 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
   const [totalRecords, setTotalRecords] = useState(0);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  const storedDateSet = useMemo(() => new Set(storedDates), [storedDates]);
+
   const availableLawyers = useMemo(() => {
     const set = new Set<string>();
     for (const r of records) {
@@ -227,9 +229,6 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             <h1 className="text-lg font-bold tracking-tight text-slate-900 m-0">
               Cause List
             </h1>
-            <p className="text-[11px] text-slate-500 mt-0.5 mb-0">
-              {totalRecords} matching case{totalRecords === 1 ? "" : "s"}
-            </p>
           </div>
           <Button
             type="primary"
@@ -302,6 +301,16 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               className="w-full text-xs"
               format="DD-MM-YYYY"
               value={dayjs(selectedDate)}
+              cellRender={(current, info) => {
+                if (info.type !== "date") return info.originNode;
+                const d = dayjs(current);
+                if (!storedDateSet.has(d.format("YYYY-MM-DD"))) return info.originNode;
+                return (
+                  <div className="ant-picker-cell-inner bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-400/70 rounded-md">
+                    {d.date()}
+                  </div>
+                );
+              }}
               onChange={(d) => {
                 if (d) {
                   autoSelectedDateRef.current = true;
@@ -310,27 +319,6 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
               }}
               allowClear={false}
             />
-            {storedDates.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-1.5">
-                {storedDates.slice(0, 4).map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => {
-                      autoSelectedDateRef.current = true;
-                      onDateChange(d);
-                    }}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
-                      selectedDate === d
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                    }`}
-                  >
-                    {dayjs(d).format("DD-MM-YYYY")}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
           <div>
@@ -430,10 +418,6 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
             allowClear
             className="w-full sm:max-w-md text-xs"
           />
-
-          <span className="text-xs text-slate-400">
-            Showing <strong className="text-slate-700">{totalRecords}</strong> matching cases
-          </span>
         </div>
       </div>
 

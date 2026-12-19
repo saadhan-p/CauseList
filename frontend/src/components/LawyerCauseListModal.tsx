@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { getFrequentLawyers, getLawyerReport, searchCauseList } from "../services/api";
 import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
-import { ProcessMemoStep } from "./ProcessMemoStep";
+import { ProcessMemoStep, isProcessMemoStage } from "./ProcessMemoStep";
 
 interface Props {
   open: boolean;
@@ -248,6 +248,11 @@ export function LawyerCauseListModal({
     });
   }, [matchedRecords, courtHallFilter, courtNameFilter, districtFilter]);
 
+  const processMemoCount = useMemo(
+    () => filteredRecords.filter((rec) => isProcessMemoStage(rec.case_stage || "")).length,
+    [filteredRecords]
+  );
+
   // Group records by Court Hall, then by Case Stage
   const groupedData: GroupedCourtHall[] = useMemo(() => {
     const map = new Map<string, Map<string, Map<string, string[]>>>();
@@ -409,6 +414,13 @@ export function LawyerCauseListModal({
       width={step === "memo" ? 1200 : 760}
       centered
       style={{ maxWidth: "calc(100vw - 16px)" }}
+      styles={{
+        mask: {
+          backdropFilter: "blur(10px)",
+          WebkitBackdropFilter: "blur(10px)",
+          backgroundColor: "rgba(241, 245, 249, 0.45)",
+        },
+      }}
       className="lawyer-cause-list-modal"
       title={
         <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100 pr-7">
@@ -418,9 +430,10 @@ export function LawyerCauseListModal({
                 size="small"
                 icon={<ArrowLeft size={14} />}
                 onClick={() => setStep("list")}
-                className="font-semibold text-xs bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800"
+                aria-label="Back to Make List"
+                className="font-semibold text-xs bg-slate-900 hover:bg-slate-800 border-slate-900 text-white px-2 sm:px-2.5 h-7"
               >
-                Back to Make List
+                <span className="hidden sm:inline">Back to Make List</span>
               </Button>
             ) : (
               <ListFilter size={18} className="text-slate-800" />
@@ -453,7 +466,7 @@ export function LawyerCauseListModal({
               <div className="flex items-center gap-1.5 min-w-0">
                 <AutoComplete
                   className="flex-1 min-w-0 text-xs"
-                  placeholder="e.g. Rajendra Prasad, Rajendra Prasad nc..."
+                  placeholder="Name"
                   value={lawyerName}
                   onChange={setLawyerName}
                   onSelect={(val) => {
@@ -533,7 +546,7 @@ export function LawyerCauseListModal({
 
           {/* Frequent Lawyers Pill Bar with Case Counts */}
           {(frequentLawyers.length > 0 || availableLawyers.length > 0) && (
-            <div className="pt-2.5 border-t border-slate-200/60 space-y-2">
+            <div className="hidden sm:block pt-2.5 border-t border-slate-200/60 space-y-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Frequent Lawyers
               </div>
@@ -615,13 +628,9 @@ export function LawyerCauseListModal({
                   onChange={setCourtHallFilter}
                   className="w-44 text-xs"
                   options={[
-                    { label: `All Court Halls (${matchedRecords.length})`, value: "ALL" },
+                    { label: "All Court Halls", value: "ALL" },
                     ...courtHalls.map((hall) => ({
-                      label: `${hall} (${
-                        matchedRecords.filter(
-                          (r) => (r.court_hall?.trim() || "General Court Hall") === hall
-                        ).length
-                      })`,
+                      label: hall,
                       value: hall,
                     })),
                   ]}
@@ -634,13 +643,9 @@ export function LawyerCauseListModal({
                   onChange={setCourtNameFilter}
                   className="w-48 text-xs"
                   options={[
-                    { label: `All Court Names (${matchedRecords.length})`, value: "ALL" },
+                    { label: "All Court Names", value: "ALL" },
                     ...courtNames.map((court) => ({
-                      label: `${court} (${
-                        matchedRecords.filter(
-                          (r) => (r.court_name?.trim() || "Unknown Court") === court
-                        ).length
-                      })`,
+                      label: court,
                       value: court,
                     })),
                   ]}
@@ -653,13 +658,9 @@ export function LawyerCauseListModal({
                   onChange={setDistrictFilter}
                   className="w-44 text-xs"
                   options={[
-                    { label: `All Districts (${matchedRecords.length})`, value: "ALL" },
+                    { label: "All Districts", value: "ALL" },
                     ...districts.map((dist) => ({
-                      label: `${dist} (${
-                        matchedRecords.filter(
-                          (r) => (r.district?.trim() || "Unknown District") === dist
-                        ).length
-                      })`,
+                      label: dist,
                       value: dist,
                     })),
                   ]}
@@ -688,9 +689,10 @@ export function LawyerCauseListModal({
                 size="small"
                 icon={<FileText size={13} />}
                 onClick={() => setStep("memo")}
+                disabled={processMemoCount === 0}
                 className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
               >
-                Fill Process Memo PDF ({filteredRecords.length})
+                Fill Process Memo PDF ({processMemoCount})
               </Button>
             </div>
           </div>
