@@ -255,7 +255,7 @@ export function Dashboard({
   async function handlePushToLive() {
     if (!livePushStatus?.configured) {
       message.warning(
-        "Add LIVE_DATABASE_URL (your Prisma Postgres Direct TCP URL) to backend/.env and restart the local backend first."
+        "Add LIVE_DATABASE_URL (your Live Postgres / Neon URL) to backend/.env and restart the local backend first."
       );
       return;
     }
@@ -1081,7 +1081,7 @@ export function Dashboard({
                     }
                     title={
                       livePushStatus?.configured
-                        ? `Push ${selectedDate} from local DB directly to live Prisma Postgres`
+                        ? `Push ${selectedDate} from local DB directly to live Postgres`
                         : "Set LIVE_DATABASE_URL in backend/.env to enable 1-click push to live Prisma DB"
                     }
                   >

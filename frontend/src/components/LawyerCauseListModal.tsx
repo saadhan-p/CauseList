@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AutoComplete, Button, DatePicker, Modal, Select, message } from "antd";
 import dayjs from "dayjs";
+import { jsPDF } from "jspdf";
 import {
   ArrowLeft,
   Clipboard,
   ClipboardCheck,
+  Download,
   FileText,
   ListFilter,
   Plus,
@@ -14,7 +16,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { getFrequentLawyers, getLawyerReport, searchCauseList } from "../services/api";
+import { getFrequentLawyers, getLawyerReport, getStoredDates, searchCauseList } from "../services/api";
 import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
 import { ProcessMemoStep, isProcessMemoStage } from "./ProcessMemoStep";
 
@@ -60,6 +62,8 @@ export function LawyerCauseListModal({
   const [step, setStep] = useState<"list" | "memo">("list");
   const [frequentLawyers, setFrequentLawyers] = useState<FrequentLawyerItem[]>([]);
   const [allDateLawyers, setAllDateLawyers] = useState<string[]>([]);
+  const [storedDates, setStoredDates] = useState<string[]>([]);
+  const storedDateSet = useMemo(() => new Set(storedDates), [storedDates]);
   const hasPrintableSheet = Boolean(
     open && step === "list" && searchedLawyer && matchedRecords.length > 0
   );
@@ -107,6 +111,21 @@ export function LawyerCauseListModal({
       window.removeEventListener("popstate", handlePopState);
     };
   }, [open, step]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void getStoredDates()
+      .then((dates) => {
+        if (active) setStoredDates(dates);
+      })
+      .catch(() => {
+        if (active) setStoredDates([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || !hearingDate) return;
@@ -329,6 +348,91 @@ export function LawyerCauseListModal({
     window.print();
   }
 
+  function handleDownloadPdf() {
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 40;
+    const maxWidth = pageWidth - margin * 2;
+    let y = 48;
+
+    const ensureSpace = (needed: number) => {
+      if (y + needed > pageHeight - margin) {
+        doc.addPage();
+        y = margin;
+      }
+    };
+
+    const displayName = searchedLawyer || lawyerName || "Lawyer Name";
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(18);
+    const titleLines = doc.splitTextToSize(displayName, maxWidth);
+    doc.text(titleLines, pageWidth / 2, y, { align: "center" });
+    y += titleLines.length * 22;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(100);
+    doc.text(
+      `Hearing Schedule • ${dayjs(hearingDate).format("dddd, MMMM D, YYYY")}`,
+      pageWidth / 2,
+      y,
+      { align: "center" }
+    );
+    doc.setTextColor(0);
+    y += 26;
+
+    for (const hallGroup of groupedData) {
+      ensureSpace(40);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text(`Court Hall: ${hallGroup.courtHall}`, margin, y);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(
+        `${hallGroup.totalCases} ${hallGroup.totalCases === 1 ? "case" : "cases"}`,
+        pageWidth - margin,
+        y,
+        { align: "right" }
+      );
+      y += 6;
+      doc.setDrawColor(30);
+      doc.setLineWidth(1);
+      doc.line(margin, y, pageWidth - margin, y);
+      y += 16;
+
+      for (const stageGroup of hallGroup.stages) {
+        ensureSpace(28);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(10);
+        doc.text(`Case Stage (${stageGroup.stage.toLowerCase()}):`, margin + 4, y);
+        y += 14;
+
+        for (const petGroup of stageGroup.petitioners) {
+          const petLines = doc.splitTextToSize(petGroup.petitioner, maxWidth - 12);
+          const caseLines = doc.splitTextToSize(petGroup.cases.join(", "), maxWidth - 12);
+          ensureSpace(petLines.length * 13 + caseLines.length * 13 + 8);
+
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9.5);
+          doc.text(petLines, margin + 10, y);
+          y += petLines.length * 12;
+
+          doc.setFont("courier", "normal");
+          doc.setFontSize(9.5);
+          doc.text(caseLines, margin + 10, y);
+          y += caseLines.length * 12 + 6;
+        }
+        y += 4;
+      }
+      y += 8;
+    }
+
+    const safeName = displayName.replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "");
+    doc.save(`${safeName || "causelist"}_${hearingDate}.pdf`);
+    message.success("Cause list PDF downloaded!");
+  }
+
   const lawyerOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: { value: string; label: string }[] = [];
@@ -495,6 +599,16 @@ export function LawyerCauseListModal({
                 className="w-full text-xs"
                 format="DD-MM-YYYY"
                 value={dayjs(hearingDate)}
+                cellRender={(current, info) => {
+                  if (info.type !== "date") return info.originNode;
+                  const d = dayjs(current);
+                  if (!storedDateSet.has(d.format("YYYY-MM-DD"))) return info.originNode;
+                  return (
+                    <div className="ant-picker-cell-inner bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-400/70 rounded-md">
+                      {d.date()}
+                    </div>
+                  );
+                }}
                 onChange={(d) => d && setHearingDate(d.format("YYYY-MM-DD"))}
                 allowClear={false}
               />
@@ -675,6 +789,14 @@ export function LawyerCauseListModal({
                 className="text-xs font-medium"
               >
                 {copied ? "Copied!" : "Copy Text"}
+              </Button>
+              <Button
+                size="small"
+                icon={<Download size={13} />}
+                onClick={handleDownloadPdf}
+                className="text-xs font-medium"
+              >
+                Download PDF
               </Button>
               <Button
                 size="small"

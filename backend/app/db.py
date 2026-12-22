@@ -37,8 +37,8 @@ _ENGINES: Dict[str, Engine] = {}
 _SESSION_FACTORIES: Dict[str, sessionmaker[Session]] = {}
 _INITIALIZED_URLS: set[str] = set()
 
-_READ_CACHE_TTL_SEC = 60.0
-_MAX_CACHED_DATES = 4
+_READ_CACHE_TTL_SEC = 3600.0
+_MAX_CACHED_DATES = 7
 _CACHE_LOCK = threading.Lock()
 _RECORDS_CACHE: Dict[Tuple[str, str], Tuple[float, List[CauseListRecord]]] = {}
 _DATES_CACHE: Dict[str, Tuple[float, List[str]]] = {}
