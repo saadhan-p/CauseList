@@ -171,7 +171,7 @@ def has_causelist_data_for_date(date_ddmmyyyy: str) -> bool:
 def resolve_next_missing_target_date(
     start_target_ddmmyyyy: str,
     *,
-    max_working_days: int = 3,
+    max_working_days: int = 14,
 ) -> tuple[str | None, list[str]]:
     """Find the next non-holiday working date (up to max_working_days ahead) missing from DB."""
     try:
@@ -181,7 +181,7 @@ def resolve_next_missing_target_date(
 
     skipped: list[str] = []
     working_checked = 0
-    for _ in range(14):
+    for _ in range(30):
         if working_checked >= max_working_days:
             break
         candidate = cursor.strftime("%d-%m-%Y")
