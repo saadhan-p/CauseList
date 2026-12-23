@@ -22,6 +22,7 @@ import { useSearchParams } from "react-router-dom";
 import { CaseDetailModal } from "../components/CaseDetailModal";
 import { ChannelStatusBanner } from "../components/ChannelStatusBanner";
 import { LawyerCauseListModal } from "../components/LawyerCauseListModal";
+import { MobileInstallBanner } from "../components/MobileInstallBanner";
 import {
   getDistricts,
   getEcourtsComplexes,
@@ -738,6 +739,12 @@ export function CauseList({ selectedDate, onDateChange, latestFetch }: CauseList
         initialDate={selectedDate}
         availableLawyers={availableLawyers}
       />
+
+      <MobileInstallBanner />
+
+      <p className="text-[11px] text-slate-400 text-center pt-2 pb-1 m-0">
+        Cause list data may contain inaccuracies. Please verify with official court records before use.
+      </p>
     </div>
   );
 }
