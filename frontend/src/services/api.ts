@@ -507,6 +507,26 @@ export async function getTrafficAnalytics(days = 14): Promise<TrafficAnalyticsRe
   return data;
 }
 
+export interface MakeListFetchItem {
+  id: number;
+  lawyer_names: string;
+  device_type: string;
+  date_ist: string;
+  created_at: string;
+}
+
+export async function trackMakeListFetch(lawyerNames: string[]): Promise<void> {
+  if (!lawyerNames.length) return;
+  await api.post("/api/analytics/makelist-fetch", { lawyer_names: lawyerNames });
+}
+
+export async function getMakeListFetches(
+  days = 7
+): Promise<{ days: number; total: number; items: MakeListFetchItem[] }> {
+  const { data } = await api.get("/api/admin/analytics/makelist-fetches", { params: { days } });
+  return data;
+}
+
 export async function getLivePushStatus(): Promise<LivePushStatusResponse> {
   const { data } = await api.get("/api/admin/live-push/status");
   return data;

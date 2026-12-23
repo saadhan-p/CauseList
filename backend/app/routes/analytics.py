@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from app.config import settings
 from app.db import get_session
-from app.orm_models import PageViewModel
+from app.orm_models import MakeListFetchModel, PageViewModel
 from app.security import get_client_ip, rate_limit, require_admin
 
 router = APIRouter(prefix="/api", tags=["analytics"])
@@ -231,3 +231,62 @@ def get_traffic_analytics(days: int = Query(14, ge=1, le=90)):
         "device_breakdown": device_breakdown,
         "top_referrers": top_referrers,
     }
+
+
+class MakeListFetchRequest(BaseModel):
+    lawyer_names: List[str] = Field(default_factory=list)
+
+
+@router.post("/analytics/makelist-fetch", dependencies=[Depends(rate_limit("analytics_makelist", 60, 60))])
+def track_makelist_fetch(payload: MakeListFetchRequest, request: Request):
+    """Record a Make List generate fetch with lawyer name(s), timestamp, and device."""
+    cleaned = [n.strip() for n in payload.lawyer_names if n and n.strip()]
+    if not cleaned:
+        return {"recorded": False}
+    user_agent = request.headers.get("user-agent", "")
+    if _BOT_UA_RE.search(user_agent):
+        return {"recorded": False}
+
+    now_ist = datetime.now(_IST)
+    date_ist = now_ist.strftime("%Y-%m-%d")
+    device_type = _detect_device(user_agent)
+
+    with get_session() as session:
+        session.add(
+            MakeListFetchModel(
+                lawyer_names=", ".join(cleaned),
+                device_type=device_type,
+                date_ist=date_ist,
+            )
+        )
+    return {"recorded": True}
+
+
+@router.get("/admin/analytics/makelist-fetches", dependencies=[Depends(require_admin)])
+def get_makelist_fetches(days: int = Query(7, ge=1, le=30)):
+    """Return recent Make List fetches from the last N days (default 7 days)."""
+    today_ist = datetime.now(_IST).date()
+    start_str = (today_ist - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+
+    with get_session() as session:
+        rows = session.execute(
+            select(MakeListFetchModel)
+            .where(MakeListFetchModel.date_ist >= start_str)
+            .order_by(MakeListFetchModel.created_at.desc())
+            .limit(200)
+        ).scalars().all()
+
+        items = [
+            {
+                "id": r.id,
+                "lawyer_names": r.lawyer_names,
+                "device_type": r.device_type,
+                "date_ist": r.date_ist,
+                "created_at": r.created_at.astimezone(_IST).strftime("%d-%m-%Y %I:%M %p")
+                if r.created_at
+                else r.date_ist,
+            }
+            for r in rows
+        ]
+
+    return {"days": days, "total": len(items), "items": items}

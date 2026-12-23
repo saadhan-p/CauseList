@@ -16,7 +16,13 @@ import {
   User,
   X,
 } from "lucide-react";
-import { getFrequentLawyers, getLawyerReport, getStoredDates, searchCauseList } from "../services/api";
+import {
+  getFrequentLawyers,
+  getLawyerReport,
+  getStoredDates,
+  searchCauseList,
+  trackMakeListFetch,
+} from "../services/api";
 import type { CauseListRecord, FrequentLawyerItem } from "../types/causelist";
 import { ProcessMemoStep, isProcessMemoStage } from "./ProcessMemoStep";
 
@@ -221,6 +227,7 @@ export function LawyerCauseListModal({
       const displayLabel = names[0];
       setMatchedRecords(records);
       setSearchedLawyer(displayLabel);
+      void trackMakeListFetch(names).catch(() => {});
       if (records.length === 0) {
         message.info(`No cause list records found for "${names.join(", ")}" on ${date}.`);
       }

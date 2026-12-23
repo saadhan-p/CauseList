@@ -12,19 +12,24 @@ import {
   Tablet,
   Users,
 } from "lucide-react";
-import { getTrafficAnalytics } from "../services/api";
+import { getMakeListFetches, getTrafficAnalytics, type MakeListFetchItem } from "../services/api";
 import type { TrafficAnalyticsResponse } from "../types/causelist";
 
 export function TrafficAnalyticsViewer() {
   const [days, setDays] = useState<number>(14);
   const [data, setData] = useState<TrafficAnalyticsResponse | null>(null);
+  const [makeListFetches, setMakeListFetches] = useState<MakeListFetchItem[]>([]);
   const [loading, setLoading] = useState(false);
 
   async function loadTraffic(windowDays = days) {
     setLoading(true);
     try {
-      const res = await getTrafficAnalytics(windowDays);
+      const [res, fetchesRes] = await Promise.all([
+        getTrafficAnalytics(windowDays),
+        getMakeListFetches(7).catch(() => ({ days: 7, total: 0, items: [] })),
+      ]);
       setData(res);
+      setMakeListFetches(fetchesRes.items);
     } catch {
       message.error("Could not load traffic analytics.");
     } finally {
@@ -315,6 +320,59 @@ export function TrafficAnalyticsViewer() {
                 <strong>Google Search Console</strong> to see which court keywords bring people from Google Search.
               </div>
             </div>
+          </div>
+
+          {/* Recent Make List Fetches (Last 7 Days) */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 m-0">
+                  Recent Make List Fetches (Last 7 Days)
+                </h3>
+                <p className="text-xs text-slate-500 m-0">
+                  Advocate names searched via Make List Generate, with timestamp and device.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-slate-500 font-mono">
+                {makeListFetches.length} {makeListFetches.length === 1 ? "fetch" : "fetches"}
+              </span>
+            </div>
+
+            {makeListFetches.length === 0 ? (
+              <div className="text-xs text-slate-400 py-6 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-200">
+                No Make List fetches recorded in the last 7 days.
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto border border-slate-100 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3 font-semibold">Lawyer Name(s)</th>
+                      <th className="py-2.5 px-3 font-semibold">Time / Date</th>
+                      <th className="py-2.5 px-3 font-semibold">Device</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {makeListFetches.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
+                          {item.lawyer_names}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 font-mono whitespace-nowrap">
+                          {item.created_at}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 capitalize">
+                            {deviceIcon(item.device_type)}
+                            {item.device_type}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </>
       )}

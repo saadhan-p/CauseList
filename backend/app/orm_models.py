@@ -321,3 +321,17 @@ class EcourtsSyncBoardModel(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class MakeListFetchModel(Base):
+    """Tracks Make List advocate fetches with timestamp and device type."""
+
+    __tablename__ = "makelist_fetches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    lawyer_names: Mapped[str] = mapped_column(Text, nullable=False)
+    device_type: Mapped[str] = mapped_column(String(32), nullable=False, default="Desktop")
+    date_ist: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True
+    )
