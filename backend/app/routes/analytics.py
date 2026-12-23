@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.config import settings
-from app.db import get_session
+from app.db import get_engine, get_session
 from app.orm_models import MakeListFetchModel, PageViewModel
 from app.security import get_client_ip, rate_limit, require_admin
 
@@ -98,6 +98,7 @@ def track_page_visit(payload: PageVisitRequest, request: Request):
     device_type = _detect_device(user_agent)
 
     with get_session() as session:
+        MakeListFetchModel.__table__.create(bind=get_engine(), checkfirst=True)
         session.add(
             PageViewModel(
                 path=norm_path,
@@ -252,6 +253,7 @@ def track_makelist_fetch(payload: MakeListFetchRequest, request: Request):
     device_type = _detect_device(user_agent)
 
     with get_session() as session:
+        MakeListFetchModel.__table__.create(bind=get_engine(), checkfirst=True)
         session.add(
             MakeListFetchModel(
                 lawyer_names=", ".join(cleaned),
@@ -269,6 +271,7 @@ def get_makelist_fetches(days: int = Query(7, ge=1, le=30)):
     start_str = (today_ist - timedelta(days=days - 1)).strftime("%Y-%m-%d")
 
     with get_session() as session:
+        MakeListFetchModel.__table__.create(bind=get_engine(), checkfirst=True)
         rows = session.execute(
             select(MakeListFetchModel)
             .where(MakeListFetchModel.date_ist >= start_str)
