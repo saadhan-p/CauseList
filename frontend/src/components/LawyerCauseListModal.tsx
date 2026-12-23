@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { AutoComplete, Button, DatePicker, Modal, Select, message } from "antd";
+import { Button, DatePicker, Modal, Select, message } from "antd";
 import dayjs from "dayjs";
 import { jsPDF } from "jspdf";
 import {
@@ -383,47 +383,74 @@ export function LawyerCauseListModal({
     y += 26;
 
     for (const hallGroup of groupedData) {
-      ensureSpace(40);
+      ensureSpace(44);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(12);
       doc.text(`Court Hall: ${hallGroup.courtHall}`, margin, y);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(10);
+      doc.setTextColor(100);
       doc.text(
         `${hallGroup.totalCases} ${hallGroup.totalCases === 1 ? "case" : "cases"}`,
         pageWidth - margin,
         y,
         { align: "right" }
       );
+      doc.setTextColor(0);
       y += 6;
-      doc.setDrawColor(30);
-      doc.setLineWidth(1);
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(1.2);
       doc.line(margin, y, pageWidth - margin, y);
       y += 16;
 
       for (const stageGroup of hallGroup.stages) {
-        ensureSpace(28);
+        ensureSpace(32);
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
+        doc.setFontSize(9.5);
+        doc.setTextColor(51, 65, 85);
         doc.text(`Case Stage (${stageGroup.stage.toLowerCase()}):`, margin + 4, y);
+        doc.setTextColor(0);
+        y += 8;
+
+        const innerWidth = maxWidth - 24;
+        const petBlocks = stageGroup.petitioners.map((petGroup) => {
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9);
+          const petLines = doc.splitTextToSize(petGroup.petitioner, innerWidth);
+          doc.setFont("courier", "normal");
+          doc.setFontSize(9);
+          const caseLines = doc.splitTextToSize(petGroup.cases.join(", "), innerWidth);
+          return { petLines, caseLines };
+        });
+
+        const boxHeight =
+          petBlocks.reduce(
+            (sum, b) => sum + b.petLines.length * 12 + b.caseLines.length * 12 + 8,
+            0
+          ) + 10;
+
+        ensureSpace(boxHeight + 8);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.75);
+        doc.roundedRect(margin + 4, y, maxWidth - 8, boxHeight, 5, 5, "FD");
         y += 14;
 
-        for (const petGroup of stageGroup.petitioners) {
-          const petLines = doc.splitTextToSize(petGroup.petitioner, maxWidth - 12);
-          const caseLines = doc.splitTextToSize(petGroup.cases.join(", "), maxWidth - 12);
-          ensureSpace(petLines.length * 13 + caseLines.length * 13 + 8);
-
+        for (const block of petBlocks) {
           doc.setFont("helvetica", "bold");
-          doc.setFontSize(9.5);
-          doc.text(petLines, margin + 10, y);
-          y += petLines.length * 12;
+          doc.setFontSize(9);
+          doc.setTextColor(15, 23, 42);
+          doc.text(block.petLines, margin + 14, y);
+          y += block.petLines.length * 12;
 
           doc.setFont("courier", "normal");
-          doc.setFontSize(9.5);
-          doc.text(caseLines, margin + 10, y);
-          y += caseLines.length * 12 + 6;
+          doc.setFontSize(9);
+          doc.setTextColor(30, 41, 59);
+          doc.text(block.caseLines, margin + 14, y);
+          y += block.caseLines.length * 12 + 8;
         }
-        y += 4;
+        doc.setTextColor(0);
+        y += 6;
       }
       y += 8;
     }
@@ -568,18 +595,20 @@ export function LawyerCauseListModal({
                 Lawyer / Advocate Name(s)
               </label>
               <div className="flex items-center gap-1.5 min-w-0">
-                <AutoComplete
+                <Select
+                  mode="tags"
+                  allowClear
+                  showSearch
+                  autoClearSearchValue={false}
                   className="flex-1 min-w-0 text-xs"
-                  placeholder="Name"
-                  value={lawyerName}
-                  onChange={setLawyerName}
-                  onSelect={(val) => {
-                    handleAddName(val);
-                  }}
+                  placeholder="Select or type multiple lawyer names..."
+                  value={selectedNames}
+                  onChange={(vals: string[]) => setSelectedNames(normalizeUniqueNames(vals))}
                   options={lawyerOptions}
                   filterOption={(input, option) =>
-                    (option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+                    (option?.value ?? "").toString().toLowerCase().includes(input.toLowerCase())
                   }
+                  maxTagCount="responsive"
                 />
                 <Button
                   type="default"
