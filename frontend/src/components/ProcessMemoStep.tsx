@@ -352,16 +352,27 @@ export function ProcessMemoStep({ lawyerName, hearingDate, records, onBack: _onB
         items: chosen.map(toPayloadItem),
       });
       const url = URL.createObjectURL(blob);
-      const win = window.open(url, "_blank");
-      if (win) {
-        win.addEventListener("load", () => {
-          win.focus();
-          win.print();
-        });
-      } else {
-        message.info("Popup blocked — please allow popups to print directly.");
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const iframe = document.createElement("iframe");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      iframe.src = url;
+      iframe.onload = () => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          window.open(url, "_blank");
+        }
+        setTimeout(() => {
+          iframe.remove();
+          URL.revokeObjectURL(url);
+        }, 60_000);
+      };
+      document.body.appendChild(iframe);
     } catch {
       message.error("Failed to prepare Process Memo PDF for printing.");
     } finally {

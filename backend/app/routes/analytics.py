@@ -252,16 +252,19 @@ def track_makelist_fetch(payload: MakeListFetchRequest, request: Request):
     date_ist = now_ist.strftime("%Y-%m-%d")
     device_type = _detect_device(user_agent)
 
-    with get_session() as session:
-        MakeListFetchModel.__table__.create(bind=get_engine(), checkfirst=True)
-        session.add(
-            MakeListFetchModel(
-                lawyer_names=", ".join(cleaned),
-                device_type=device_type,
-                date_ist=date_ist,
+    try:
+        with get_session() as session:
+            MakeListFetchModel.__table__.create(bind=get_engine(), checkfirst=True)
+            session.add(
+                MakeListFetchModel(
+                    lawyer_names=", ".join(cleaned),
+                    device_type=device_type,
+                    date_ist=date_ist,
+                )
             )
-        )
-    return {"recorded": True}
+        return {"recorded": True}
+    except Exception as exc:
+        return {"recorded": False, "error": str(exc)}
 
 
 @router.get("/admin/analytics/makelist-fetches", dependencies=[Depends(require_admin)])

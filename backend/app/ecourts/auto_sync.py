@@ -290,9 +290,9 @@ def should_run_auto_sync(config: dict[str, Any], now_ist: datetime | None = None
     if is_holiday:
         logger.info("Skipping auto-sync for %s: %s", base_target, reason)
         return False
-    resolved_target, skipped = resolve_next_missing_target_date(base_target, max_working_days=3)
+    resolved_target, skipped = resolve_next_missing_target_date(base_target, max_working_days=14)
     if resolved_target is None:
-        logger.info("Skipping auto-sync: all upcoming working days already in DB (%s)", skipped)
+        logger.debug("Skipping auto-sync: all upcoming working days already in DB (%s)", skipped)
         return False
     return True
 
